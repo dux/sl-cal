@@ -1,0 +1,62 @@
+<info>
+  <p>Phosphor Duotone Icons - <a href="https://phosphoricons.com/" target="_blank">phosphoricons.com</a></p>
+  <ul>
+    <li>Props: <code>name</code>, <code>size</code> (default 24), <code>color</code>, <code>top</code>, <code>left</code></li>
+  </ul>
+</info>
+
+<demo>
+  <div style="display: flex; align-items: center; gap: 12px;">
+    <ui-icon name="star" size="24" color="gold"></ui-icon>
+    <ui-icon name="user" size="32" color="blue"></ui-icon>
+    <ui-icon name="heart" size="40" color="red"></ui-icon>
+    <ui-icon name="gear" size="48" color="gray"></ui-icon>
+  </div>
+</demo>
+
+<script>
+  // Phosphor Duotone Icons
+  // https://phosphoricons.com/
+  // https://github.com/phosphor-icons/web
+
+  // Usage: <ui-icon name="star" />
+  // Usage: <ui-icon name="user" size="32" color="red" />
+
+  Fez.head({css: 'https://unpkg.com/@phosphor-icons/web@2.1.1/src/duotone/style.css'})
+
+  class {
+    NAME = 'i'
+
+    init(props) {
+      let size = parseInt(props.size) || 24
+      let name = props.name || this.root.innerText || ''
+
+      this.root.innerHTML = ''
+
+      this.copy('style', 'onclick', 'class', 'href', 'tt')
+      this.attr('icon', props.name)
+
+      this.state.name = name.toLowerCase().replaceAll(' ', '-').replaceAll('_', '-')
+
+      props.style ||= ''
+      props.style += `font-size: ${size}px;`
+
+      if (props.top || props.left) {
+        props.style += `transform: translate(${props.left || 0}px, ${props.top || 0}px);`
+      }
+
+      if (props.color) {
+        props.style += `color: ${props.color};`
+      }
+
+      this.root.classList.add('ph-duotone', `ph-${this.state.name}`)
+      this.root.style = props.style
+    }
+  }
+</script>
+
+<style>
+display: inline-block;
+line-height: 1;
+vertical-align: middle;
+</style>

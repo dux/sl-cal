@@ -1,0 +1,76 @@
+<info>
+  <p>Tag input with add/remove and suggested tags.</p>
+  <ul>
+    <li><code>name</code> - form field name</li>
+    <li><code>value</code> - comma-separated initial tags</li>
+    <li><code>suggested</code> - array or comma-separated suggested tags</li>
+    <li><code>json</code> - submit the tags as a JSON array (<code>["a","b"]</code>, <code>[]</code> when none) for an api-form array param, instead of a comma-separated string</li>
+    <li><code>onchange</code> - callback receiving the tags array on change</li>
+  </ul>
+</info>
+
+<demo>
+  <input-tags name="tags" value="ruby,javascript" suggested="python,go,rust"></input-tags>
+</demo>
+
+<script>
+  class {
+    PROPS = {
+      json: Boolean,
+      onchange: { type: Function, state: true, default: () => {} },
+    }
+
+    init(props) {
+      let suggested = props.suggested || []
+      if (typeof suggested === 'string') suggested = suggested.split(',')
+
+      this.state.tags = (props.value || '').replace(/[^\w\-,]/g, '').split(/\s*,\s*/).filter(Boolean)
+      this.state.suggested = suggested.filter(Boolean)
+    }
+
+    get suggestions() {
+      return this.state.suggested.filter((tag) => !this.state.tags.includes(tag))
+    }
+
+    // Enter (or leaving the field: force) adds the typed tag
+    submitTags(event, force) {
+      if (force !== true && event.key != 'Enter') return
+      event.preventDefault()
+      const input = this.state.inputMain
+      const value = input.value.trim().replace(/\s+/g, '-')
+      if (value) {
+        this.addTag(value)
+        input.value = ''
+      }
+    }
+
+    addTag(name) {
+      this.state.tags = [...new Set([...this.state.tags, name])].sort()
+      this.state.onchange(this.state.tags)
+    }
+
+    removeTag(name) {
+      this.state.tags = this.state.tags.filter((el) => el != name)
+      if (!this.state.suggested.includes(name)) this.state.suggested = [...this.state.suggested, name]
+      this.state.onchange(this.state.tags)
+    }
+  }
+</script>
+
+<input type="hidden" name={props.name} value={props.json ? JSON.stringify(state.tags) : state.tags.join(',')} data-type={props.json ? 'json' : ''} />
+
+<div class="flex flex-wrap items-center gap-1.5">
+  {#each state.tags as tag}
+    <button type="button" class="btn px-2 py-0.5 text-xs" title="Remove tag" onclick="fez.removeTag('{tag}')">{tag} <span class="text-stone-400">&times;</span></button>
+  {/each}
+  <input type="text" class="field w-36 py-1" fez:this="inputMain" onkeydown="fez.submitTags(event)" onblur="fez.submitTags(event, true)" placeholder="tag name" />
+</div>
+
+{#if suggestions.length}
+  <p class="mt-2 flex flex-wrap items-center gap-1.5 text-sm">
+    <span class="text-stone-500">Suggested:</span>
+    {#each suggestions as tag}
+      <button type="button" class="badge cursor-pointer border-stone-300 bg-stone-100 text-stone-600 hover:bg-stone-200" onclick="fez.addTag('{tag}')">{tag}</button>
+    {/each}
+  </p>
+{/if}

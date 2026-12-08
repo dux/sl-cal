@@ -1,0 +1,35 @@
+<info>
+  <ul>
+    <li>A user's round avatar, the initials when the user has no picture</li>
+    <li>Props: <code>user</code> - <code>{name, email, avatar}</code>; <code>size</code> - px, default 28</li>
+  </ul>
+</info>
+
+<demo>
+  <ui-avatar :user="{name: 'Ana Friend', email: 'ana@example.com'}" size="32"></ui-avatar>
+</demo>
+
+<script>
+  class {
+    NAME = 'span'
+
+    PROPS = {
+      user: Object,
+      size: { type: Number, default: 28 },
+    }
+
+    get title() {
+      return this.props.user.name || this.props.user.email || ''
+    }
+
+    get initials() {
+      return this.title.split(/[\s@.]+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase()
+    }
+  }
+</script>
+
+{#if props.user.avatar}
+  <img class="inline-block rounded-full border-2 border-white bg-white object-cover align-middle" style:width={props.size + 'px'} style:height={props.size + 'px'} src={props.user.avatar} alt="" title={title} />
+{:else}
+  <span class="inline-grid place-items-center rounded-full border-2 border-white bg-indigo-100 align-middle font-semibold leading-none tracking-tight text-indigo-700" style:width={props.size + 'px'} style:height={props.size + 'px'} style:font-size={Math.round(props.size * 0.4) + 'px'} title={title}>{initials}</span>
+{/if}

@@ -1,0 +1,135 @@
+<info>
+  <ul>
+    <li>Inline editable sub-tasks for a task. Click a row to edit name; checkbox toggles done.</li>
+    <li>Auto-saves the list via <code>TaskView.update(task_ref, { sub_tasks_data })</code> when no row is being edited.</li>
+    <li>Props:
+      <ul>
+        <li><code>tasks</code>    - array of <code>{ c: bool, n: string }</code></li>
+        <li><code>task_ref</code> - parent task ref</li>
+      </ul>
+    </li>
+  </ul>
+</info>
+
+<demo>
+  <sub-tasks :tasks="[{c: false, n: 'first'}, {c: true, n: 'second'}]" task_ref="demo"></sub-tasks>
+</demo>
+
+<script>
+  class {
+    init(props) {
+      const t = Array.isArray(props.tasks) ? props.tasks : []
+      this.state.tasks = t.map((x) => ({ c: !!x.c, n: x.n }))
+      this.state.active = null
+      this.state.adding = false
+      this.state.lastJson = JSON.stringify(this.state.tasks)
+    }
+
+    // afterRender, not onRefresh: onRefresh only fires on parent re-renders, never on self refresh
+    afterRender() {
+      if (this.state.adding) {
+        setTimeout(() => this.find('#new-sub-task')?.focus(), 10)
+      }
+      // autosave when no row is being edited
+      if (this.state.active == null) {
+        const json = JSON.stringify(this.state.tasks)
+        if (json !== this.state.lastJson) {
+          this.state.lastJson = json
+          TaskView.update(this.props.task_ref, { sub_tasks_data: json })
+        }
+      }
+    }
+
+    toggle(i) {
+      this.state.tasks[i].c = !this.state.tasks[i].c
+    }
+
+    activate(i) {
+      this.state.active = i
+      setTimeout(() => this.find(`#sub-task-${i}`)?.focus(), 10)
+    }
+
+    deactivate() {
+      this.state.active = null
+    }
+
+    remove(i) {
+      this.state.tasks.splice(i, 1)
+      this.state.active = null
+    }
+
+    onSubmitEdit(e, i) {
+      e.preventDefault()
+      this.state.tasks[i].n = this.find(`#sub-task-${i}`).value
+      this.state.active = null
+    }
+
+    onSubmitAdd(e) {
+      e.preventDefault()
+      const input = this.find('#new-sub-task')
+      const value = (input.value || '').trim()
+      if (value.length < 3) {
+        Toast.error('Sub task name too short')
+        return
+      }
+      if (this.state.tasks.some((el) => el.n === value)) {
+        Toast.error('Duplicate sub task name')
+        return
+      }
+      this.state.tasks.push({ c: false, n: value })
+      input.value = ''
+    }
+
+    startAdd() {
+      this.state.adding = true
+    }
+
+    stopAdd() {
+      this.state.adding = false
+    }
+  }
+</script>
+
+<table class="w-full table-fixed">
+  <col width="30" />
+  <col />
+  <col width="64" />
+  {#each state.tasks as task, i}
+    <tr>
+      <td class="pb-2 align-top">
+        <input type="checkbox" class="mt-1 h-4 w-4 cursor-pointer accent-indigo-600" checked={task.c} onclick="fez.toggle({i})" />
+      </td>
+      <td class="pb-2">
+        {#if state.active === i}
+          <form onsubmit="fez.onSubmitEdit(event, {i})">
+            <input id="sub-task-{i}" class="field py-1" type="text" placeholder="sub-task name..." value={task.n} />
+          </form>
+        {:else}
+          <span class={task.c ? 'block cursor-text py-0.5 text-sm text-stone-400 line-through' : 'block cursor-text py-0.5 text-sm text-stone-800'} onclick="fez.activate({i})">{task.n}</span>
+        {/if}
+      </td>
+      <td class="whitespace-nowrap pb-2 pl-2">
+        {#if state.active === i}
+          <span class="cursor-pointer" title="Done editing" onclick="fez.deactivate()">
+            <ui-icon name="check" size="20"></ui-icon>
+          </span>
+          <span class="ml-1 cursor-pointer" title="Remove" onclick="fez.remove({i})">
+            <ui-icon name="trash" size="20" color="#f55"></ui-icon>
+          </span>
+        {/if}
+      </td>
+    </tr>
+  {/each}
+  <tr>
+    <td></td>
+    <td colspan="2">
+      {#if state.adding}
+        <form onsubmit="fez.onSubmitAdd(event)">
+          <input id="new-sub-task" class="field py-1" type="text" placeholder="new sub-task name..." onblur="fez.stopAdd()" />
+        </form>
+      {:else}
+        <button type="button" class={state.tasks.length ? 'btn px-2 py-0.5 text-xs' : 'btn -ml-7 px-2 py-0.5 text-xs'} onclick="fez.startAdd()">Add sub-task +</button>
+      {/if}
+    </td>
+  </tr>
+</table>

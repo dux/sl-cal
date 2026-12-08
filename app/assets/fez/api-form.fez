@@ -1,0 +1,163 @@
+<info>
+  <p>Form that posts to an <code>/api/</code> endpoint with <code>Fez.req</code> (csrf header), then runs its <code>done</code> handler. The body is JSON, multipart only when a file input holds a file. The API answers <code>{ok, data}</code> or <code>{ok: false, error: {message, fields}}</code>.</p>
+  <ul>
+    <li><code>action</code> - API path, must contain <code>/api/</code>, e.g. <code>/api/task/update</code></li>
+    <li>Fields are the action's params by <code>name</code> (add a hidden <code>ref</code> to update); <code>name[]</code> collects an array; a lone checkbox (and an <code>input-checkbox</code>) is <code>true</code>/<code>false</code>; <code>type=number</code> or <code>data-type="number"</code> sends a number (blank: <code>null</code>); <code>type=date</code> sends RFC 3339 midnight UTC (blank: <code>null</code>); <code>data-type="json"</code> parses the value as JSON</li>
+    <li><code>done</code> - on success: <code>refresh</code> (default, closes an open Dialog first), <code>/path/REF</code> (load, REF is the saved ref) or an arrow <code>(response, data, form) =&gt; ...</code>, <code>data</code> being the posted params</li>
+    <li><code>model</code> - field prefix, maps error fields to <code>model[field]</code> inputs</li>
+    <li><code>silent</code> - no toast on success (errors always toast)</li>
+    <li><code>plain</code> - skip the <code>form</code> box class</li>
+    <li>Upload progress counts on the submit button; the clicked submit button's <code>name=value</code> is sent</li>
+  </ul>
+</info>
+
+<script>
+  // red bubble under a field - shared by server errors and native validation
+  function showError(field, text) {
+    if (field.nextElementSibling?.classList.contains('error-message')) field.nextElementSibling.remove()
+    field.closest('.form-row')?.classList.add('error')
+
+    const bubble = document.createElement('div')
+    bubble.className = 'error-message'
+    bubble.textContent = text
+    bubble.onclick = () => bubble.remove()
+    field.after(bubble)
+  }
+
+  function clearError(field) {
+    const next = field.nextElementSibling
+    if (!next?.classList.contains('error-message')) return
+    next.remove()
+    field.closest('.form-row')?.classList.remove('error')
+  }
+
+  class {
+    NAME = 'form'
+
+    PROPS = {
+      silent: Boolean,
+      plain: Boolean,
+    }
+
+    init(props) {
+      if (!props.plain) this.root.classList.add('form')
+      this.copy('class', 'style')
+    }
+
+    onMount() {
+      this.on(this.root, 'submit', this.send)
+      // invalid does not bubble, catch it on the way down
+      this.on(this.root, 'invalid', this.invalid, { capture: true })
+      this.on(this.root, 'input', e => clearError(e.target))
+    }
+
+    // required / type=email / pattern keep the browser's rules and message,
+    // shown as the same bubble instead of the native tooltip
+    invalid(e) {
+      e.preventDefault()
+      showError(e.target, e.target.validationMessage)
+      // with the default prevented the browser focuses nothing - focus the first one
+      if (this.root.querySelector('input:invalid, select:invalid, textarea:invalid') === e.target) e.target.focus()
+    }
+
+    async send(e) {
+      e.preventDefault()
+
+      if (!this.props.action?.includes('/api/')) return Toast.error(`api-form: [${this.props.action}] is not an API path`)
+
+      // read the fields before the button is disabled: a disabled submitter is left out
+      const params = this.params(e.submitter)
+      const button = e.submitter || this.find('button[type=submit], button:not([type])')
+      const html = button?.innerHTML
+      if (button) {
+        button.innerHTML = html + '&hellip;'
+        button.disabled = true
+      }
+
+      const upload = params instanceof FormData
+      const res = await Fez.req({
+        method: 'POST',
+        url: this.props.action,
+        data: params,
+        json: !upload,
+        onUpload: upload && button ? (p => { if (p.percent < 100) button.innerHTML = `${p.percent}%&hellip;` }) : undefined,
+      })
+
+      if (button) {
+        button.disabled = false
+        button.innerHTML = html
+      }
+
+      this.receive(res, params)
+    }
+
+    // the API params: a typed object for JSON, the FormData itself when a file is picked
+    params(submitter) {
+      const formData = new FormData(this.root, submitter)
+      if ([...formData.values()].some(v => v instanceof File && v.size > 0)) return formData
+
+      const params = {}
+      const field = name => this.root.elements[name]
+      for (const [key, value] of formData) {
+        const list = key.endsWith('[]')
+        const name = list ? key.slice(0, -2) : key
+        const f = field(key)
+        const el = f?.tagName == 'SELECT' ? f : (f?.[0] || f)
+        const type = el?.dataset?.type || el?.type
+        const typed = type == 'number' ? (value === '' ? null : Number(value)) :
+          type == 'json' ? (value === '' ? null : JSON.parse(value)) :
+          type == 'date' ? (value === '' ? null : `${value}T00:00:00Z`) :
+          type == 'checkbox' && !list ? true :
+          // <input-checkbox> keeps its state in a hidden "1" / "0" input: a boolean for the API
+          el?.closest?.('.input-checkbox-fez') && !list ? value === '1' : value
+        // a blank entry (an empty picker) is no value: the field still sends its list, empty
+        if (list) { params[name] ||= []; if (value !== '') params[name].push(typed) }
+        else params[name] = typed
+      }
+      // an unchecked checkbox is not in FormData: it means false
+      for (const el of this.root.elements) {
+        if (el.type == 'checkbox' && el.name && !el.name.endsWith('[]') && !(el.name in params)) params[el.name] = false
+      }
+      return params
+    }
+
+    receive(res, params) {
+      const response = res.data
+      if (!response || typeof response != 'object') {
+        return Toast.error(res.status ? `Bad response from server (${res.status})` : 'Network error - form not sent')
+      }
+
+      if (!res.ok || response.error) return this.showErrors(response)
+
+      if (!this.props.silent) Toast.api(response)
+
+      const done = this.props.done || 'refresh'
+      if (done.includes('=>')) return Fez.getFunction(done)(response, params instanceof FormData ? Object.fromEntries(params) : params, this)
+
+      if (done[0] == '/') {
+        const ref = response.data?.ref
+        if (!ref && done.includes('REF')) return Toast.error('No ref in API response')
+        return Fez.load(done.replaceAll('REF', ref))
+      }
+
+      if (done != 'refresh') return Toast.error(`api-form: unknown done handler [${done}]`)
+
+      if (window.Dialog?.isOpen()) Dialog.close()
+      Fez.refresh()
+    }
+
+    // errors always toast; error.fields also land as bubbles on the matching inputs
+    showErrors(response) {
+      this.root.querySelectorAll('.error-message').forEach(el => el.remove())
+      Toast.api(response)
+
+      const fields = response.error?.fields || {}
+      const model = this.props.model
+
+      for (const name in fields) {
+        const field = (model && this.find(`[name='${model}[${name}]']`)) || this.find(`[name='${name}']`)
+        if (field) showError(field, fields[name])
+      }
+    }
+  }
+</script>

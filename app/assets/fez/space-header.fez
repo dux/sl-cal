@@ -1,0 +1,107 @@
+<info>
+  <ul>
+    <li>The page header of a space: the app, the space name, the Tasks, Calendar and Days tabs, the user filter, New task, the user and Sign out</li>
+    <li>The filter shows the tasks of one user of the space (<code>?u=</code>, kept across the tabs); new tasks on a filtered page are assigned to that user (<code>TaskView.add</code>)</li>
+    <li>Props: <code>app_name</code>, <code>space</code> (full export, with its users), <code>tab</code> (<code>tasks</code>, <code>calendar</code> or <code>days</code>), <code>user</code>, <code>filter</code> (the filter user's ref, '' for everyone)</li>
+  </ul>
+</info>
+
+<script>
+  class {
+    PROPS = {
+      space: Object,
+      user: Object,
+    }
+
+    onRefresh() {
+      TaskView.setFilter(this.props.filter)
+    }
+
+    // filtered is the filter user, null for everyone
+    get filtered() {
+      return this.props.space.users.find((u) => u.ref === this.props.filter) || null
+    }
+
+    // link is a space page path with the user filter
+    link(path) {
+      return this.props.filter ? `${path}?u=${this.props.filter}` : path
+    }
+
+    tabClass(tab) {
+      const base = 'flex h-9 items-center rounded-md px-2.5 text-sm font-medium t:px-3 '
+      return base + (this.props.tab === tab ? 'bg-indigo-50 text-indigo-700' : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900')
+    }
+
+    // filterBy shows the page again with the tasks of the user ref ('' for everyone)
+    filterBy(ref) {
+      const url = new URL(location.href)
+      if (ref) url.searchParams.set('u', ref)
+      else url.searchParams.delete('u')
+      Fez.load(url.pathname + url.search)
+    }
+
+    newTask() {
+      TaskView.create(this.props.space.ref)
+    }
+
+    async logout() {
+      try {
+        await Api('auth/logout')
+        location.href = '/'
+      } catch {
+        // Api toasted why
+      }
+    }
+  }
+</script>
+
+<header class="border-b border-stone-200 bg-white">
+  <div class="page flex h-14 items-center gap-2 t:gap-3">
+    <a class="flex shrink-0 items-center gap-2 font-semibold text-stone-900" href={link(props.space.path)}>
+      <img class="h-7 w-7" src="/favicon.svg" alt="" />
+      <span class="hidden t:inline">{props.app_name}</span>
+    </a>
+    <span class="hidden text-stone-300 t:inline">/</span>
+    <span class="hidden min-w-0 truncate font-medium text-stone-700 t:inline">{props.space.name}</span>
+    <nav class="flex gap-1 t:ml-2">
+      <a class={tabClass('tasks')} href={link(props.space.path)} title="Tasks">
+        <span class="flex t:hidden"><ui-icon name="list-checks" size="18"></ui-icon></span>
+        <span class="hidden t:inline">Tasks</span>
+      </a>
+      <a class={tabClass('calendar')} href={link(props.space.path + '/calendar')} title="Calendar">
+        <span class="flex t:hidden"><ui-icon name="calendar-blank" size="18"></ui-icon></span>
+        <span class="hidden t:inline">Calendar</span>
+      </a>
+      <a class={tabClass('days')} href={link(props.space.path + '/days')} title="Days">
+        <span class="flex t:hidden"><ui-icon name="columns" size="18"></ui-icon></span>
+        <span class="hidden t:inline">Days</span>
+      </a>
+    </nav>
+    <div class="ml-auto flex shrink-0 items-center gap-2">
+      <label class={'relative flex h-9 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-sm shadow-xs ' + (filtered ? 'border-indigo-300 bg-indigo-50 text-indigo-700' : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50')} title="Show the tasks of">
+        {#if filtered}
+          <ui-avatar :user="filtered" size="22"></ui-avatar>
+        {:else}
+          <ui-icon name="users" size="18"></ui-icon>
+        {/if}
+        <span class="hidden max-w-32 truncate font-medium t:inline">{filtered ? filtered.name || filtered.email : 'Everyone'}</span>
+        <ui-icon name="caret-down" size="12"></ui-icon>
+        <select class="absolute inset-0 cursor-pointer opacity-0" aria-label="Show the tasks of" onchange="fez.filterBy(this.value)">
+          <option value="" selected={!props.filter}>Everyone</option>
+          {#each props.space.users as u}
+            <option value={u.ref} selected={u.ref === props.filter}>{u.name || u.email}</option>
+          {/each}
+        </select>
+      </label>
+      <button type="button" class="btn-primary px-2.5 t:px-3" title="New task" onclick="fez.newTask()">
+        <ui-icon name="plus" size="16"></ui-icon>
+        <span class="hidden t:inline">New task</span>
+      </button>
+      <ui-avatar :user="props.user" size="32"></ui-avatar>
+      <button type="button" class="btn-ghost px-2 t:px-3" title="Sign out" onclick="fez.logout()">
+        <ui-icon name="sign-out" size="18"></ui-icon>
+        <span class="hidden t:inline">Sign out</span>
+      </button>
+    </div>
+  </div>
+</header>

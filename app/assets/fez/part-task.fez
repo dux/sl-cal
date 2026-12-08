@@ -1,0 +1,79 @@
+<info>
+  <ul>
+    <li>One task as a list row: the done toggle, name, time, status, priority and tags, the assignees; a click opens the task dialog</li>
+    <li>Props: <code>task</code> (short export), <code>users</code> (the space's users), <code>compact</code> (a narrow card: the name wraps, the assignees go under it)</li>
+  </ul>
+</info>
+
+<script>
+  class {
+    PROPS = {
+      task: Object,
+      users: Array,
+      compact: Boolean,
+    }
+
+    get range() {
+      return TaskView.range(this.props.task)
+    }
+
+    get nameClass() {
+      const fit = this.props.compact ? 'break-words ' : 'truncate '
+      return fit + (this.done ? 'text-sm text-stone-400 line-through' : 'text-sm font-medium text-stone-900')
+    }
+
+    get done() {
+      return this.props.task.status_sid === 'done'
+    }
+
+    get assignees() {
+      return this.props.users.filter((u) => this.props.task.user_refs.includes(u.ref))
+    }
+
+    open() {
+      TaskView.open(this.props.task.ref)
+    }
+
+    async toggle(event) {
+      event.stopPropagation()
+      if (await TaskView.update(this.props.task.ref, { status_sid: this.done ? 'todo' : 'done' })) TaskView.reload()
+    }
+  }
+</script>
+
+<div class={props.compact ? 'flex cursor-pointer items-start gap-2.5 px-3 py-2.5 hover:bg-stone-50' : 'flex cursor-pointer items-start gap-3 px-4 py-3 hover:bg-stone-50'} onclick="fez.open()">
+  <button type="button" class={done ? 'mt-0.5 grid h-5 w-5 shrink-0 cursor-pointer place-items-center rounded-full border border-emerald-500 bg-emerald-500 text-white' : 'mt-0.5 grid h-5 w-5 shrink-0 cursor-pointer place-items-center rounded-full border border-stone-300 bg-white text-transparent hover:border-emerald-500 hover:text-emerald-500'} title={done ? 'Mark as not done' : 'Mark as done'} onclick="fez.toggle(event)">
+    <svg class="pointer-events-none h-3 w-3" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7" /></svg>
+  </button>
+  <div class="min-w-0 flex-1">
+    <p class={nameClass}>{props.task.name}</p>
+    <div class="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-stone-500">
+      {#if range}
+        <span class="mr-1 tabular-nums">{range}</span>
+      {/if}
+      {#if props.task.status_sid === 'doing'}
+        <span class={'badge ' + TaskView.statusTone.doing}>{TaskView.statusLabel('doing')}</span>
+      {/if}
+      {#if props.task.priority_id !== 2}
+        <span class={'badge ' + TaskView.priorityTone[props.task.priority_id]}>{TaskView.priorityLabel(props.task.priority_id)}</span>
+      {/if}
+      {#each props.task.tags as tag}
+        <span class="badge border-indigo-200 bg-indigo-50 text-indigo-700">{tag}</span>
+      {/each}
+      {#if props.compact && assignees.length}
+        <span class="ml-auto flex -space-x-1.5">
+          {#each assignees as user}
+            <ui-avatar :user="user" size="24"></ui-avatar>
+          {/each}
+        </span>
+      {/if}
+    </div>
+  </div>
+  {#if !props.compact}
+    <div class="flex shrink-0 -space-x-1.5">
+      {#each assignees as user}
+        <ui-avatar :user="user" size="26"></ui-avatar>
+      {/each}
+    </div>
+  {/if}
+</div>

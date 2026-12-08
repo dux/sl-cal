@@ -1,0 +1,20 @@
+<info>
+  <ul>
+    <li>A titled block of the task dialog: an icon, the title and its content (the slot), indented under the title</li>
+    <li>Props: <code>title</code>, <code>icon</code> (a <code>ui-icon</code> name)</li>
+  </ul>
+</info>
+
+<demo>
+  <ui-section title="Tags" icon="tag"><p>content</p></ui-section>
+</demo>
+
+<div class="mb-2 mt-8">
+  <div class="mb-2 flex items-center gap-2.5">
+    <ui-icon name={props.icon} color="#888"></ui-icon>
+    <h4 class="font-semibold text-stone-500">{props.title}</h4>
+  </div>
+  <div class="pl-9">
+    <slot />
+  </div>
+</div>

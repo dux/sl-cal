@@ -1,0 +1,9 @@
+#!/bin/sh
+# runs the app: go run in a checkout (development by default), the compiled binary in a release
+cd "$(dirname "$0")/.."
+if [ -f go.mod ]; then
+	unset DB_URL # one exported for another app would override config/config.yaml
+	export LUX_ENV="${LUX_ENV:-development}"
+	exec go run . "$@"
+fi
+exec ./bin/compiled/app "$@"

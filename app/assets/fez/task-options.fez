@@ -1,0 +1,121 @@
+<info>
+  <ul>
+    <li>The options column of the task dialog: status (with the one before and after), assignees, priority, start and finish, delete</li>
+    <li>Props: <code>task</code> (full export), <code>space</code> (full export: the users offered as assignees)</li>
+    <li>Every change saves through <code>TaskView.update</code>; the dialog hands the answer back as the new <code>task</code></li>
+  </ul>
+</info>
+
+<script>
+  class {
+    PROPS = {
+      task: Object,
+      space: Object,
+    }
+
+    init() {
+      this.state.picking = false
+    }
+
+    // the status with the one before and after it in TaskView.statuses
+    get current() {
+      const list = TaskView.statuses
+      const i = list.findIndex((st) => st[0] === this.props.task.status_sid)
+      return { st: list[i], prev: list[i - 1] || null, next: list[i + 1] || null }
+    }
+
+    badge(sid, big) {
+      return 'badge cursor-pointer ' + (big ? 'px-3 py-1 text-sm ' : '') + TaskView.statusTone[sid]
+    }
+
+    async save(params, what) {
+      this.state.picking = false
+      if (await TaskView.update(this.props.task.ref, params)) Toast.ok(`Changes saved (${what})`)
+    }
+
+    setStatus(sid) {
+      this.save({ status_sid: sid }, 'status')
+    }
+
+    togglePicker() {
+      this.state.picking = !this.state.picking
+    }
+
+    setPriority(id) {
+      this.save({ priority_id: id }, 'priority')
+    }
+
+    // assigns the user, or takes the user off the task
+    toggleUser(ref) {
+      const refs = this.props.task.user_refs
+      this.save({ user_refs: refs.includes(ref) ? refs.filter((r) => r !== ref) : [...refs, ref] }, 'assignees')
+    }
+
+    setTime(field, value) {
+      this.save({ [field]: TaskView.fromInput(value) }, field === 'start_at' ? 'start' : 'finish')
+    }
+
+    remove(node) {
+      Dialog.inlineConfirm(node, 'Delete this task?', { yes: 'Delete', callback: () => TaskView.remove(this.props.task.ref) })
+    }
+  }
+</script>
+
+<ui-section title="Status" icon="stack">
+  <div class="relative">
+    <div class="flex items-center gap-1.5">
+      {#if current.prev}
+        <button type="button" class={badge(current.prev[0])} onclick="fez.setStatus('{current.prev[0]}')">{current.prev[1]}</button>
+        <span class="text-stone-400">&larr;</span>
+      {/if}
+      <button type="button" class={badge(current.st[0], true)} onclick="fez.togglePicker()">{current.st[1]}</button>
+      {#if current.next}
+        <span class="text-stone-400">&rarr;</span>
+        <button type="button" class={badge(current.next[0])} onclick="fez.setStatus('{current.next[0]}')">{current.next[1]}</button>
+      {/if}
+    </div>
+    {#if state.picking}
+      <div class="absolute left-0 top-full z-20 mt-2 w-56 rounded-lg border border-stone-200 bg-white p-3 shadow-lg">
+        <h5 class="mb-1 text-xs font-semibold uppercase tracking-wide text-stone-500">Change task status to</h5>
+        {#each TaskView.statuses as st}
+          <div class="mt-2">
+            <button type="button" class={badge(st[0])} onclick="fez.setStatus('{st[0]}')">{st[1]}</button>
+          </div>
+        {/each}
+      </div>
+    {/if}
+  </div>
+</ui-section>
+
+<ui-section title="Assigned to" icon="user">
+  {#each props.space.users as user}
+    <label class="mb-2 flex cursor-pointer items-center gap-2 text-sm text-stone-800">
+      <input type="checkbox" class="h-4 w-4 cursor-pointer accent-indigo-600" checked={props.task.user_refs.includes(user.ref)} onclick="fez.toggleUser('{user.ref}')" />
+      <ui-avatar :user="user" size="24"></ui-avatar>
+      {user.name || user.email}
+    </label>
+  {/each}
+</ui-section>
+
+<ui-section title="Set priority" icon="fire">
+  <div class="inline-flex overflow-hidden rounded-md border border-stone-300 bg-white">
+    {#each TaskView.priorities as p}
+      <button type="button" class={props.task.priority_id === p[0] ? 'cursor-pointer bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white' : 'cursor-pointer px-3 py-1.5 text-sm text-stone-700 hover:bg-stone-50'} onclick="fez.setPriority({p[0]})">{p[1]}</button>
+    {/each}
+  </div>
+</ui-section>
+
+<ui-section title="Start" icon="calendar-plus">
+  <input class="field" type="datetime-local" value={TaskView.toInput(props.task.start_at)} onchange="fez.setTime('start_at', this.value)" />
+</ui-section>
+
+<ui-section title="Finish / Target date" icon="calendar-check">
+  <input class="field" type="datetime-local" value={TaskView.toInput(props.task.end_at)} onchange="fez.setTime('end_at', this.value)" />
+</ui-section>
+
+<div class="mt-8 border-t border-stone-200 pl-9 pt-5">
+  <button type="button" class="btn-danger" onclick="fez.remove(this)">
+    <ui-icon name="trash" size="18"></ui-icon>
+    Delete task
+  </button>
+</div>

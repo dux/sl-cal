@@ -1,0 +1,131 @@
+<info>
+  <ul>
+    <li>A month of the space's tasks, six weeks from Monday; a task spanning days shows on each of them</li>
+    <li>A click on a task opens it, the <code>+</code> of a day adds a task starting that day at 09:00</li>
+    <li>Props: <code>space</code> (full export), <code>tasks</code> (shorts of the weeks shown), <code>month</code> (<code>2026-12</code>)</li>
+  </ul>
+</info>
+
+<script>
+  const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+
+  class {
+    PROPS = {
+      space: Object,
+      tasks: Array,
+    }
+
+    get weekdays() {
+      return WEEKDAYS
+    }
+
+    // the 1st of the month shown, local time
+    get first() {
+      const [year, month] = this.props.month.split('-').map(Number)
+      return new Date(year, month - 1, 1)
+    }
+
+    get title() {
+      return this.first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+    }
+
+    // monthPath is the calendar of date's month, with the rest of the page's query (the user filter)
+    monthPath(date) {
+      const query = new URLSearchParams(location.search)
+      query.set('m', TaskView.dayKey(date).slice(0, 7))
+      return `${this.props.space.path}/calendar?${query}`
+    }
+
+    monthLink(delta) {
+      const d = this.first
+      d.setMonth(d.getMonth() + delta)
+      return this.monthPath(d)
+    }
+
+    get thisMonth() {
+      return this.monthPath(new Date())
+    }
+
+    // six weeks of {key, day, in_month, today, tasks}, Monday first
+    get weeks() {
+      const first = this.first
+      const byDay = {}
+      for (const task of this.props.tasks) {
+        const end = new Date((task.end_at ?? task.start_at) * 1000)
+        const start = new Date(TaskView.when(task) * 1000)
+        const d = new Date(start.getFullYear(), start.getMonth(), start.getDate())
+        for (let n = 0; d <= end && n < 42; n++, d.setDate(d.getDate() + 1)) (byDay[TaskView.dayKey(d)] ||= []).push(task)
+      }
+      const today = TaskView.dayKey(new Date())
+      const weeks = []
+      for (let w = 0; w < 6; w++) {
+        const days = []
+        for (let i = 0; i < 7; i++) {
+          const d = new Date(first.getFullYear(), first.getMonth(), 1 - ((first.getDay() + 6) % 7) + w * 7 + i)
+          const key = TaskView.dayKey(d)
+          const tasks = (byDay[key] || []).sort((a, b) => TaskView.when(a) - TaskView.when(b))
+          days.push({ key, day: d.getDate(), in_month: d.getMonth() === first.getMonth(), today: key === today, tasks })
+        }
+        weeks.push(days)
+      }
+      return weeks
+    }
+
+    chipClass(task) {
+      return 'mb-0.5 block w-full cursor-pointer truncate rounded px-1.5 py-0.5 text-left text-xs ' + TaskView.chipTone(task)
+    }
+
+    dayClass(day) {
+      if (day.today) return 'grid h-6 w-6 place-items-center rounded-full bg-indigo-600 text-xs font-semibold text-white'
+      return day.in_month ? 'px-1 text-xs font-medium leading-6 text-stone-700' : 'px-1 text-xs leading-6 text-stone-400'
+    }
+
+    // a chip's time: the start, else "due" and the finish
+    chipTime(task) {
+      return task.start_at != null ? TaskView.time(task.start_at) : 'due ' + TaskView.time(task.end_at)
+    }
+
+    addOn(key) {
+      TaskView.create(this.props.space.ref, key + 'T09:00')
+    }
+
+    open(ref) {
+      TaskView.open(ref)
+    }
+  }
+</script>
+
+<div class="mb-4 flex items-center gap-3">
+  <h1 class="text-xl font-semibold text-stone-900">{title}</h1>
+  <div class="ml-auto flex items-center gap-1">
+    <a class="btn" href={monthLink(-1)} title="Previous month">&larr;</a>
+    <a class="btn" href={thisMonth}>Today</a>
+    <a class="btn" href={monthLink(1)} title="Next month">&rarr;</a>
+  </div>
+</div>
+
+<div class="overflow-hidden rounded-xl border border-stone-200 bg-white">
+  <div class="grid grid-cols-7 border-b border-stone-200 bg-stone-50 text-xs font-semibold uppercase tracking-wide text-stone-500">
+    {#each weekdays as name}
+      <div class="px-2 py-2">{name}</div>
+    {/each}
+  </div>
+  {#each weeks as week}
+    <div class="grid grid-cols-7 border-b border-stone-100 last:border-b-0">
+      {#each week as day}
+        <div class={'group min-h-28 min-w-0 border-r border-stone-100 p-1.5 last:border-r-0 ' + (day.in_month ? '' : 'bg-stone-50')}>
+          <div class="mb-1 flex items-center justify-between">
+            <span class={dayClass(day)}>{day.day}</span>
+            <button type="button" class="invisible h-6 w-6 cursor-pointer rounded text-stone-400 hover:bg-stone-100 hover:text-indigo-600 group-hover:visible" title="New task on this day" onclick="fez.addOn('{day.key}')">+</button>
+          </div>
+          {#each day.tasks as task}
+            <button type="button" class={chipClass(task)} title={task.name} onclick="fez.open('{task.ref}')">
+              <span class="mr-1 tabular-nums opacity-70">{chipTime(task)}</span>
+              {task.name}
+            </button>
+          {/each}
+        </div>
+      {/each}
+    </div>
+  {/each}
+</div>

@@ -1,0 +1,63 @@
+<info>
+  <ul>
+    <li>A task in its dialog (<code>TaskView.open</code>): the edit form (name, description), sub-tasks and tags, and the <code>task-options</code> column</li>
+    <li>Props (<code>taskDialogPage</code>): <code>task</code> (full export), <code>space</code> (full export, with its users), <code>tags_suggested</code> (the tags of the space's tasks)</li>
+    <li>Every save answers the task; it comes back through <code>task:saved</code> and re-renders the options column</li>
+  </ul>
+</info>
+
+<script>
+  class {
+    PROPS = {
+      task: { type: Object, state: true },
+      space: Object,
+      tags_suggested: Array,
+    }
+
+    init() {
+      this.subscribe('task:saved', (task) => {
+        if (task.ref === this.state.task.ref) this.state.task = task
+      })
+    }
+
+    saveTags(tags) {
+      TaskView.update(this.props.task.ref, { tags: tags || [] }).then((task) => task && Toast.ok('Changes saved (tags)'))
+    }
+  }
+</script>
+
+<div class="flex flex-col gap-8 d:flex-row">
+  <div class="min-w-0 flex-1">
+    <p class="mb-4 text-sm text-stone-500">
+      <a class="hover:underline" href={props.space.path} onclick="Dialog.close()">{props.space.name}</a>
+      &rarr; Task
+    </p>
+
+    <api-form action="/api/task/update" done="(r) => TaskView.saved(r.data)">
+      <input type="hidden" name="ref" value={props.task.ref} />
+      <div class="mb-5">
+        <label class="field-label" for="task-name">Name</label>
+        <input id="task-name" class="field text-lg font-semibold" type="text" name="name" value={props.task.name} placeholder="Task name" required autocomplete="off" maxlength="255" />
+      </div>
+      <div class="mb-5">
+        <label class="field-label">Description</label>
+        <input-html name="description" toolbar="auto" value={props.task.description}></input-html>
+      </div>
+      <button class="btn-primary" type="submit">
+        <ui-icon name="floppy-disk" size="18"></ui-icon>
+        Update task
+      </button>
+    </api-form>
+
+    <ui-section title="Sub-tasks" icon="list-checks">
+      <sub-tasks :tasks="props.task.sub_tasks" task_ref={props.task.ref}></sub-tasks>
+    </ui-section>
+
+    <ui-section title="Tags" icon="tag">
+      <input-tags suggested={props.tags_suggested.join(',')} value={props.task.tags.join(',')} :onchange="(tags) => saveTags(tags)"></input-tags>
+    </ui-section>
+  </div>
+  <div class="w-full shrink-0 d:w-80">
+    <task-options :task="state.task" :space="props.space"></task-options>
+  </div>
+</div>

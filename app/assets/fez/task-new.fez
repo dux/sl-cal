@@ -1,0 +1,60 @@
+<info>
+  <ul>
+    <li>The New task dialog (<code>TaskView.create</code>): name, start and finish; once created the task opens in its dialog</li>
+    <li>Props: <code>space_ref</code>, <code>start</code> (a datetime-local value to prefill, optional)</li>
+  </ul>
+</info>
+
+<script>
+  class {
+    init() {
+      this.state.busy = false
+    }
+
+    onMount() {
+      this.state.nameInput.focus()
+    }
+
+    async onSubmit(data) {
+      const name = (data.name || '').trim()
+      if (!name) return
+      this.state.busy = true
+      try {
+        const task = await TaskView.add({
+          space_ref: this.props.space_ref,
+          name,
+          start_at: TaskView.fromInput(data.start_at),
+          end_at: TaskView.fromInput(data.end_at),
+        })
+        Dialog.close()
+        TaskView.saved(task)
+        TaskView.open(task.ref)
+      } catch {
+        // Api toasted why; the form keeps what was typed
+        this.state.busy = false
+      }
+    }
+  }
+</script>
+
+<form>
+  <h2 class="mb-5 text-lg font-semibold text-stone-900">New task</h2>
+  <div class="mb-4">
+    <label class="field-label" for="new-task-name">Name</label>
+    <input id="new-task-name" class="field" type="text" name="name" fez:this="nameInput" placeholder="What needs to be done?" required autocomplete="off" maxlength="255" />
+  </div>
+  <div class="mb-6 grid grid-cols-2 gap-3">
+    <div>
+      <label class="field-label" for="new-task-start">Start</label>
+      <input id="new-task-start" class="field" type="datetime-local" name="start_at" value={props.start || ''} />
+    </div>
+    <div>
+      <label class="field-label" for="new-task-end">Finish</label>
+      <input id="new-task-end" class="field" type="datetime-local" name="end_at" />
+    </div>
+  </div>
+  <div class="flex justify-end gap-2">
+    <button type="button" class="btn" onclick="Dialog.close()">Cancel</button>
+    <button class="btn-primary" disabled={state.busy}>Create task</button>
+  </div>
+</form>

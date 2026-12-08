@@ -1,0 +1,13 @@
+# `dboss s` in this folder runs the dev stack: the app and the rollup watch of app/assets.
+
+procfile:
+  web:
+    command: exec ./bin/app serve
+    # HOST is the session's proxy address (dboss keeps this folder's port): AuthCog sends the
+    # browser back to it; config.yaml's lvh.me:3000 is plain `bin/app serve`'s
+    command_dev: exec env HOST=http://lvh.me:3115 ./bin/app serve
+    subdomain: "@"
+    health: /healthcheck
+
+  # dev only: rollup watch; a release ships the built public/assets
+  js_dev: ./bin/dev-assets.sh

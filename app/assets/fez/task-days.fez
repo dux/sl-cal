@@ -1,0 +1,246 @@
+<info>
+  <ul>
+    <li>The space's dated tasks in five calendar columns by the day they fall on (<code>TaskView.bucket</code>): Past, Yesterday, Today, Tomorrow, Future</li>
+    <li>Yesterday, Today and Tomorrow are time grids over working hours (08-18, stretched to fit their tasks): a task sits at its time and overlapping tasks share the width, as on a calendar; a click on an hour adds a task at that hour</li>
+    <li>Past (newest first) and Future stack task cards; on desktop they scroll within the grid's height</li>
+    <li>Today, Tomorrow and Future have <code>+ Add</code>, a new task starting that day (Future: the day after tomorrow) at 09:00</li>
+    <li>A click on a column title focuses it: the others shrink to strips with a vertical title (on a phone, to their title row), a click on a strip focuses that column, another on the focused title shows all again; the focus is remembered</li>
+    <li>Props: <code>space</code> (full export, with its users), <code>tasks</code> (shorts of the days shown)</li>
+  </ul>
+</info>
+
+<script>
+  // the columns in order: key, title, title color, the day offset of a timed column (null: a
+  // stack), the day offset + Add starts on (null: none)
+  const COLUMNS = [
+    ['past', 'Past', 'text-stone-500', null, null],
+    ['yesterday', 'Yesterday', 'text-stone-600', -1, null],
+    ['today', 'Today', 'text-indigo-600', 0, 0],
+    ['tomorrow', 'Tomorrow', 'text-stone-700', 1, 1],
+    ['future', 'Future', 'text-stone-700', null, 2],
+  ]
+
+  const WORK_FROM = 8
+  const WORK_TO = 18
+  const HOUR_PX = 56 // the least an hour takes; taller when the screen fits more
+  const CHROME_PX = 160 // the page header, padding and column titles above and below the grids
+  const MIN_MINUTES = 30 // the shortest a task shows, so its name fits
+
+  // at is the Unix time of an hour on the day offset days from today
+  function at(offset, hour) {
+    const d = new Date(TaskView.day(offset) * 1000)
+    d.setHours(hour)
+    return d.getTime() / 1000
+  }
+
+  // minutes is a Unix time as minutes into the day starting at dayStart, clamped to that day
+  function minutes(unix, dayStart) {
+    if (unix <= dayStart) return 0
+    const d = new Date(unix * 1000)
+    if (TaskView.dayKey(d) !== TaskView.dayKey(new Date(dayStart * 1000))) return 24 * 60
+    return d.getHours() * 60 + d.getMinutes()
+  }
+
+  // event is a task's span on the day: start (else finish) to finish, at least MIN_MINUTES
+  function event(task, dayStart) {
+    const start = minutes(TaskView.when(task), dayStart)
+    const end = task.start_at != null && task.end_at != null ? minutes(task.end_at, dayStart) : start
+    return { task, start, end: Math.min(Math.max(end, start + MIN_MINUTES), 24 * 60) }
+  }
+
+  // layout gives each event a lane and the lane count of its overlap cluster, calendar style
+  function layout(events) {
+    events.sort((a, b) => a.start - b.start || b.end - a.end)
+    let cluster = []
+    let lanes = []
+    let clusterEnd = -1
+    const close = () => {
+      for (const ev of cluster) ev.lanes = lanes.length
+      cluster = []
+      lanes = []
+    }
+    for (const ev of events) {
+      if (ev.start >= clusterEnd) close()
+      let lane = lanes.findIndex((end) => end <= ev.start)
+      if (lane < 0) lane = lanes.push(0) - 1
+      lanes[lane] = ev.end
+      ev.lane = lane
+      cluster.push(ev)
+      clusterEnd = Math.max(clusterEnd, ev.end)
+    }
+    close()
+    return events
+  }
+
+  class {
+    PROPS = {
+      space: Object,
+      tasks: Array,
+    }
+
+    init() {
+      this.state.focus = Fez.localStorage.get('days:focus', null)
+    }
+
+    beforeRender() {
+      const columns = COLUMNS.map(([key, title, tone, offset, add]) => ({ key, title, tone, offset, add, tasks: [] }))
+      for (const task of this.props.tasks) {
+        const key = TaskView.bucket(task)
+        if (key) columns.find((col) => col.key === key).tasks.push(task)
+      }
+
+      let from = WORK_FROM
+      let to = WORK_TO
+      for (const col of columns) {
+        if (col.offset == null) {
+          col.tasks.sort((a, b) => TaskView.when(a) - TaskView.when(b))
+          if (col.key === 'past') col.tasks.reverse()
+          continue
+        }
+        const dayStart = TaskView.day(col.offset)
+        col.date = TaskView.date(dayStart)
+        col.events = layout(col.tasks.map((task) => event(task, dayStart)))
+        for (const ev of col.events) {
+          from = Math.min(from, Math.floor(ev.start / 60))
+          to = Math.max(to, Math.ceil(ev.end / 60))
+        }
+      }
+
+      const hourPx = Math.max(HOUR_PX, Math.floor((window.innerHeight - CHROME_PX) / (to - from)))
+      const px = (mins) => ((mins - from * 60) / 60) * hourPx
+      const hours = []
+      for (let h = from; h < to; h++) hours.push({ hour: h, top: px(h * 60), label: TaskView.hour(h) })
+      const now = new Date()
+      const nowMinutes = now.getHours() * 60 + now.getMinutes()
+      for (const col of columns) {
+        if (!col.events) continue
+        for (const ev of col.events) {
+          ev.top = px(ev.start)
+          ev.height = px(ev.end) - ev.top - 2
+          ev.left = (ev.lane / ev.lanes) * 100
+          ev.width = 100 / ev.lanes
+        }
+        col.now = col.offset === 0 && nowMinutes >= from * 60 && nowMinutes <= to * 60 ? px(nowMinutes) : null
+      }
+
+      this.state.board = { columns, hours, hourPx, height: (to - from) * hourPx }
+    }
+
+    eventClass(task) {
+      return 'absolute z-10 flex cursor-pointer flex-col justify-start overflow-hidden rounded px-1.5 py-0.5 text-left text-xs leading-tight ring-1 ring-white ' + TaskView.chipTone(task)
+    }
+
+    range(task) {
+      return TaskView.range(task, false)
+    }
+
+    add(offset) {
+      TaskView.create(this.props.space.ref, TaskView.toInput(at(offset, 9)))
+    }
+
+    addAt(offset, hour) {
+      TaskView.create(this.props.space.ref, TaskView.toInput(at(offset, hour)))
+    }
+
+    // toggle focuses the column key, the others shrinking to strips; on the focused column it shows
+    // all again. Remembered across visits.
+    toggle(key) {
+      this.state.focus = this.state.focus === key ? null : key
+      Fez.localStorage.set('days:focus', this.state.focus ?? undefined)
+    }
+
+    collapsed(col) {
+      return this.state.focus != null && this.state.focus !== col.key
+    }
+
+    sectionClass(col) {
+      const size = this.collapsed(col) ? 'd:w-10 d:flex-none ' : 'd:flex-1 '
+      return 'flex min-w-0 flex-col ' + size + (col.events ? 'bg-white' : 'bg-stone-50')
+    }
+
+    // a stack of cards: one column, a grid of cards when it is the focused one
+    stackClass(col) {
+      return this.state.focus === col.key ? 'days-stack grid content-start items-start gap-2 p-2 t:grid-cols-2 d:grid-cols-4' : 'days-stack flex flex-col gap-2 p-2'
+    }
+
+    open(ref) {
+      TaskView.open(ref)
+    }
+  }
+</script>
+
+<style>
+  @media (min-width: 1024px) {
+    .days-stack {
+      max-height: var(--grid-h);
+      overflow-y: auto;
+    }
+
+    /* PostWind's px and py are logical (inline and block), so they would turn with the text */
+    .days-strip {
+      writing-mode: vertical-rl;
+      padding: 12px 0;
+    }
+  }
+</style>
+
+<div class="flex flex-col gap-px overflow-hidden rounded-xl border border-stone-200 bg-stone-200 d:flex-row" style:--grid-h={state.board.height + 'px'}>
+  {#each state.board.columns as col}
+    <section class={sectionClass(col)}>
+      {#if collapsed(col)}
+        <button type="button" class={'days-strip flex h-10 w-full cursor-pointer items-center gap-2 bg-stone-50 px-3 text-xs font-semibold uppercase tracking-wide hover:bg-stone-100 d:h-full ' + col.tone} title={'Focus ' + col.title} onclick="fez.toggle('{col.key}')">
+          {col.title}
+          <span class="font-normal text-stone-400">{col.tasks.length}</span>
+        </button>
+      {:else}
+        <h2 class={'flex h-10 shrink-0 items-center gap-2 border-b border-stone-200 bg-stone-50 px-3 text-xs font-semibold uppercase tracking-wide ' + col.tone}>
+          <button type="button" class="flex min-w-0 cursor-pointer items-center gap-2 uppercase hover:opacity-70" title={state.focus === col.key ? 'Show all columns' : 'Focus ' + col.title} onclick="fez.toggle('{col.key}')">
+            {col.title}
+            {#if col.date}
+              <span class="truncate font-normal normal-case tracking-normal text-stone-400">{col.date}</span>
+            {/if}
+            <span class="font-normal text-stone-400">{col.tasks.length}</span>
+          </button>
+          {#if col.add != null}
+            <button type="button" class="btn-ghost ml-auto px-2 py-0.5 text-xs normal-case tracking-normal" title="New task on this day" onclick="fez.add({col.add})">+ Add</button>
+          {/if}
+        </h2>
+        {#if col.events}
+          <div class="flex" style:height={state.board.height + 'px'}>
+            <div class="relative w-12 shrink-0">
+              {#each state.board.hours as h}
+                <span class="absolute right-2 mt-1 text-xs tabular-nums text-stone-400" style:top={h.top + 'px'}>{h.label}</span>
+              {/each}
+            </div>
+            <div class="relative min-w-0 flex-1 border-l border-stone-100">
+              {#each state.board.hours as h}
+                <button type="button" class="absolute inset-x-0 block cursor-pointer border-t border-stone-100 hover:bg-stone-50" style:top={h.top + 'px'} style:height={state.board.hourPx + 'px'} title="New task at this hour" onclick="fez.addAt({col.offset}, {h.hour})"></button>
+              {/each}
+              {#each col.events as ev (ev.task.ref)}
+                <button type="button" class={eventClass(ev.task)} style:top={ev.top + 'px'} style:height={ev.height + 'px'} style:left={'calc(' + ev.left + '% + 2px)'} style:width={'calc(' + ev.width + '% - 4px)'} title={ev.task.name + ' ' + range(ev.task)} onclick="fez.open('{ev.task.ref}')">
+                  <span class="block truncate font-medium">{ev.task.name}</span>
+                  {#if ev.height >= 40}
+                    <span class="block truncate tabular-nums opacity-70">{range(ev.task)}</span>
+                  {/if}
+                </button>
+              {/each}
+              {#if col.now != null}
+                <div class="pointer-events-none absolute inset-x-0 z-20 h-0.5 bg-red-500" style:top={col.now + 'px'}></div>
+              {/if}
+            </div>
+          </div>
+        {:else}
+          <div class={stackClass(col)}>
+            {#each col.tasks as task (task.ref)}
+              <div class="shrink-0 overflow-hidden rounded-lg border border-stone-200 bg-white shadow-xs">
+                <part-task :task="task" :users="props.space.users" compact></part-task>
+              </div>
+            {:else}
+              <p class="px-2 py-8 text-center text-sm text-stone-400">Nothing here</p>
+            {/each}
+          </div>
+        {/if}
+      {/if}
+    </section>
+  {/each}
+</div>

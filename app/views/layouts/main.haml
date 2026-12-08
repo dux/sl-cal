@@ -1,0 +1,14 @@
+!!!
+%html{lang: "en"}
+  %head
+    %meta{charset: "utf-8"}
+    %meta{name: "viewport", content: "width=device-width, initial-scale=1"}
+    - if .UserRef
+      %meta{name: "csrf-token", content: "{{.CSRF}}"}
+    = pjaxLayout $ "main"
+    %title {{with .Var.title}}{{.}} - {{end}}{{appName}}
+    %link{rel: "icon", type: "image/svg+xml", href: "/favicon.svg"}
+    = assetTag "app.js"
+  %body.min-h-screen.bg-stone-50.text-stone-900.antialiased
+    .pjax#main
+      = .Content

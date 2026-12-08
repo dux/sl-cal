@@ -1,0 +1,679 @@
+<script>
+  // Rich text editor (TipTap) that reads and writes markdown. Content is stored
+  // as markdown: incoming value is rendered via marked, outgoing HTML is
+  // converted back with turndown (custom list/strike rules keep round-trips clean).
+  //
+  // Props:
+  //   name        - form field name for the hidden markdown input
+  //   value       - initial markdown (falls back to element text content)
+  //   placeholder - empty-state placeholder text
+  //   toolbar     - 'auto' (default, show on focus), 'true' (always on), 'false' (hidden)
+  //   height      - min height of the editor area (number -> px, or any css length)
+  //   onchange    - Fez function name called with markdown on edit
+  class {
+    init() {
+      this.initialMd = (this.props.value || this.root.textContent || '').trim()
+      this.toolbarMode = this.props.toolbar || 'auto'
+    }
+
+    async onMount() {
+      const [
+        { Editor },
+        { default: StarterKit },
+        { default: TaskList },
+        { default: TaskItem },
+        { default: Link },
+        { default: Image },
+        { default: Placeholder },
+        { Marked },
+        { default: TurndownService },
+      ] = await Promise.all([
+        import('https://esm.sh/@tiptap/core@2'),
+        import('https://esm.sh/@tiptap/starter-kit@2'),
+        import('https://esm.sh/@tiptap/extension-task-list@2'),
+        import('https://esm.sh/@tiptap/extension-task-item@2'),
+        import('https://esm.sh/@tiptap/extension-link@2'),
+        import('https://esm.sh/@tiptap/extension-image@2'),
+        import('https://esm.sh/@tiptap/extension-placeholder@2'),
+        import('https://cdn.jsdelivr.net/npm/marked/lib/marked.esm.js'),
+        import('https://esm.sh/turndown@7'),
+      ])
+
+      // stored markdown is raw user text: html in it renders as text, not markup
+      this.marked = new Marked({ renderer: { html: ({ text }) => Fez.util.htmlEscape(text) } })
+
+      if (this.props.height) {
+        const h = /^\d+$/.test(this.props.height) ? this.props.height + 'px' : this.props.height
+        this.state.editorNode.style.minHeight = h
+        this.state.mdTextarea.style.minHeight = h
+      }
+
+      this.turndown = new TurndownService({
+        headingStyle: 'atx',
+        bulletListMarker: '*',
+        codeBlockStyle: 'fenced',
+        emDelimiter: '*',
+      })
+
+      this.turndown.addRule('strikethrough', {
+        filter: ['del', 's', 'strike'],
+        replacement: (content) => `~~${content}~~`
+      })
+
+      // emit a bare newline for <br> instead of turndown's default trailing-space
+      // hard break; the viewer renders single newlines as breaks (breaks: true)
+      this.turndown.addRule('lineBreak', {
+        filter: 'br',
+        replacement: () => '\n'
+      })
+
+      this.turndown.addRule('listItemParagraph', {
+        filter: (node) => node.nodeName === 'P' && node.parentNode?.nodeName === 'LI',
+        replacement: (content) => content
+      })
+
+      // override turndown's default list formatting (marker + 3 spaces, 4-space
+      // nesting) so round-tripped markdown stays as "* item" with 2-space indent
+      this.turndown.addRule('cleanListItem', {
+        filter: 'li',
+        replacement: (content, node, options) => {
+          content = content
+            .replace(/^\n+/, '')
+            .replace(/\n+$/, '\n')
+            .replace(/\n/gm, '\n  ')
+          let prefix = options.bulletListMarker + ' '
+          const parent = node.parentNode
+          if (parent.nodeName === 'OL') {
+            const start = parent.getAttribute('start')
+            const index = Array.prototype.indexOf.call(parent.children, node)
+            prefix = (start ? Number(start) + index : index + 1) + '. '
+          }
+          return prefix + content + (node.nextSibling && !/\n$/.test(content) ? '\n' : '')
+        }
+      })
+
+      // task list items round-trip to GFM "- [ ] " / "- [x] " (added last so it
+      // wins over cleanListItem -- turndown's addRule unshifts to the front)
+      this.turndown.addRule('taskItem', {
+        filter: (node) => node.nodeName === 'LI' && node.getAttribute('data-type') === 'taskItem',
+        replacement: (content, node) => {
+          const mark = node.getAttribute('data-checked') === 'true' ? 'x' : ' '
+          // content arrives wrapped by a block <div>, so collapse the blank lines
+          // turndown adds, then indent any nested lines under the marker
+          content = content.trim().replace(/\n{2,}/g, '\n').replace(/\n/gm, '\n  ')
+          return `- [${mark}] ${content}` + (node.nextSibling ? '\n' : '')
+        }
+      })
+
+      const initialHtml = this.initialMd ? this.mdToHtml(this.initialMd) : ''
+
+      // hide toolbar initially in auto mode, permanently in false mode
+      if (this.toolbarMode !== 'true' && this.state.toolbarEl) {
+        this.state.toolbarEl.style.display = 'none'
+      } else if (this.toolbarMode === 'true' && this.state.toolbarEl) {
+        this.state.toolbarEl.style.animation = 'none'
+      }
+
+      this.editor = new Editor({
+        element: this.state.editorNode,
+        extensions: [
+          StarterKit,
+          TaskList,
+          TaskItem.configure({ nested: true }),
+          Link.configure({ openOnClick: false }),
+          Image.configure({ inline: false, allowBase64: false }),
+          Placeholder.configure({ placeholder: this.props.placeholder || '' }),
+        ],
+        content: initialHtml,
+        onUpdate: () => {
+          if (!this.mdMode) this.syncMarkdown()
+        },
+      })
+
+      if (this.toolbarMode === 'auto') {
+        // reveal once on first focus, then keep it shown for the rest of the session
+        this.state.editorNode.addEventListener('focusin', () => {
+          if (this.state.toolbarEl) this.state.toolbarEl.style.display = ''
+        }, { once: true })
+      }
+
+      this.updateHiddenInput()
+      this.ready = true
+    }
+
+    updateHiddenInput() {
+      const html = this.editor.getHTML()
+      let md = this.turndown.turndown(html)
+      md = md.replace(/\n{3,}/g, '\n\n').trim()
+      this.state.hiddenInput.value = md
+      return md
+    }
+
+    mdToHtml(md) {
+      // marked renders task lists as <li><input type=checkbox> ...; rewrite to the
+      // data-type markup TipTap's TaskList/TaskItem nodes parse
+      const wrap = document.createElement('div')
+      // breaks: true so a single newline becomes a <br>, matching the ui-markdown
+      // viewer; without it marked collapses soft line breaks into spaces and the
+      // newlines are lost on the next save
+      wrap.innerHTML = this.marked.parse(md, { breaks: true })
+      wrap.querySelectorAll('li').forEach((li) => {
+        const cb = li.querySelector(':scope > input[type=checkbox]')
+        if (!cb) return
+        li.closest('ul, ol')?.setAttribute('data-type', 'taskList')
+        li.setAttribute('data-type', 'taskItem')
+        li.setAttribute('data-checked', cb.hasAttribute('checked') ? 'true' : 'false')
+        cb.remove()
+      })
+      return wrap.innerHTML
+    }
+
+    // grow the source textarea with its content, capped by css max-height
+    autoGrowMd() {
+      const el = this.state.mdTextarea
+      el.style.height = 'auto'
+      el.style.height = Math.min(el.scrollHeight, 1000) + 'px'
+    }
+
+    syncMarkdown() {
+      const md = this.updateHiddenInput()
+
+      if (this.ready && this.props.onchange) {
+        Fez.getFunction(this.props.onchange)(md)
+      }
+    }
+
+    toggleMode() {
+      this.mdMode = !this.mdMode
+
+      if (this.mdMode) {
+        this.syncMarkdown()
+        this.state.mdTextarea.value = this.state.hiddenInput.value
+        this.state.editorNode.style.display = 'none'
+        this.state.mdTextarea.style.display = ''
+        this.autoGrowMd()
+        if (this.state.toolbarBtns) this.state.toolbarBtns.style.display = 'none'
+        if (this.state.modeBtn) {
+          this.state.modeBtn.textContent = 'Rich'
+          this.state.modeBtn.classList.add('active')
+        }
+      } else {
+        const md = this.state.mdTextarea.value
+        this.state.hiddenInput.value = md
+        const html = md ? this.mdToHtml(md) : '<p></p>'
+        this.editor.commands.setContent(html)
+        this.state.mdTextarea.style.display = 'none'
+        this.state.editorNode.style.display = ''
+        if (this.state.toolbarBtns) this.state.toolbarBtns.style.display = ''
+        if (this.state.modeBtn) {
+          this.state.modeBtn.textContent = 'MD'
+          this.state.modeBtn.classList.remove('active')
+        }
+      }
+    }
+
+    tbBold()       { this.editor.chain().focus().toggleBold().run() }
+    tbItalic()     { this.editor.chain().focus().toggleItalic().run() }
+    tbStrike()     { this.editor.chain().focus().toggleStrike().run() }
+    tbCode()       { this.editor.chain().focus().toggleCode().run() }
+    tbH2()         { this.editor.chain().focus().toggleHeading({ level: 2 }).run() }
+    tbH3()         { this.editor.chain().focus().toggleHeading({ level: 3 }).run() }
+    tbBulletList() { this.editor.chain().focus().toggleBulletList().run() }
+    tbOrderedList(){ this.editor.chain().focus().toggleOrderedList().run() }
+    tbTaskList()   { this.editor.chain().focus().toggleTaskList().run() }
+    tbBlockquote() { this.editor.chain().focus().toggleBlockquote().run() }
+    tbHr()         { this.editor.chain().focus().setHorizontalRule().run() }
+    tbCodeBlock()  { this.editor.chain().focus().toggleCodeBlock().run() }
+
+    tbLink() {
+      const prev = this.editor.getAttributes('link').href
+      const url = prompt('URL', prev || 'https://')
+      if (url === null) return
+      if (url === '') {
+        this.editor.chain().focus().unsetLink().run()
+      } else {
+        this.editor.chain().focus().extendMarkRange('link').setLink({ href: url }).run()
+      }
+    }
+
+    tbEmoji() {
+      if (!this.emojiBuilt) {
+        this.emojiBuilt = true
+        const emojis = {
+          '😀': [
+            '😀','😃','😄','😁','😆','😅','🤣','😂','🙂','🙃','😉','😊','😇','🥰','😍','🤩','😘','😗','😚','😙','🥲',
+            '😋','😛','😜','🤪','😝','🤑','🤗','🤭','🤫','🤔','🫡','🤐','🤨','😐','😑','😶','🫥','😏','😒','🙄','😬',
+            '😮‍💨','🤥','😌','😔','😪','🤤','😴','😷','🤒','🤕','🤢','🤮','🥵','🥶','🥴','😵','😵‍💫','🤯','🤠','🥳','🥸',
+            '😎','🤓','🧐','😕','🫤','😟','🙁','😮','😯','😲','😳','🥺','🥹','😦','😧','😨','😰','😥','😢','😭','😱',
+            '😖','😣','😞','😓','😩','😫','🥱','😤','😡','😠','🤬','😈','👿','💀','☠️','💩','🤡','👹','👺','👻','👽',
+            '👾','🤖','😺','😸','😹','😻','😼','😽','🙀','😿','😾'
+          ],
+          '👋': [
+            '👋','🤚','🖐️','✋','🖖','🫱','🫲','🫳','🫴','👌','🤌','🤏','✌️','🤞','🫰','🤟','🤘','🤙','👈','👉',
+            '👆','🖕','👇','☝️','🫵','👍','👎','✊','👊','🤛','🤜','👏','🙌','🫶','👐','🤲','🤝','🙏','✍️','💅',
+            '🤳','💪','🦾','🦿','🦵','🦶','👂','🦻','👃','🧠','🫀','🫁','🦷','🦴','👀','👁️','👅','👄','🫦',
+            '👶','🧒','👦','👧','🧑','👱','👨','🧔','👩','🧓','👴','👵','🙍','🙎','🙅','🙆','💁','🙋','🧏','🙇',
+            '🤦','🤷','👮','🕵️','💂','🥷','👷','🫅','🤴','👸','👳','👲','🧕','🤵','👰','🤰','🫃','🫄','🤱','👼',
+            '🎅','🤶','🦸','🦹','🧙','🧚','🧛','🧜','🧝','🧞','🧟','🧌','💆','💇','🚶','🧍','🧎','🏃','💃','🕺',
+            '👯','🧖','🧗','🤸','⛹️','🏋️','🚴','🚵','🤼','🤽','🤾','🤺','🏇','⛷️','🏂','🏌️','🏄','🚣','🏊','🤹'
+          ],
+          '❤️': [
+            '❤️','🧡','💛','💚','💙','💜','🖤','🤍','🤎','💔','❤️‍🔥','❤️‍🩹','❣️','💕','💞','💓','💗','💖','💘','💝',
+            '💟','☮️','✝️','☪️','🕉️','☸️','✡️','🔯','🕎','☯️','☦️','🛐','⛎','♈','♉','♊','♋','♌','♍','♎',
+            '♏','♐','♑','♒','♓','🆔','⚛️','💋','💌','💐','🌹','🥀','🌺','🌻','🌸','🌷','🌼','💍','💎'
+          ],
+          '🐶': [
+            '🐶','🐱','🐭','🐹','🐰','🦊','🐻','🐼','🐻‍❄️','🐨','🐯','🦁','🐮','🐷','🐽','🐸','🐵','🙈','🙉','🙊',
+            '🐒','🐔','🐧','🐦','🐤','🐣','🐥','🦆','🦅','🦉','🦇','🐺','🐗','🐴','🦄','🐝','🪱','🐛','🦋','🐌',
+            '🐞','🐜','🪰','🪲','🪳','🦟','🦗','🕷️','🦂','🐢','🐍','🦎','🦖','🦕','🐙','🦑','🦐','🦞','🦀','🐡',
+            '🐠','🐟','🐬','🐳','🐋','🦈','🦭','🐊','🐅','🐆','🦓','🦍','🦧','🐘','🦛','🦏','🐪','🐫','🦒','🦘',
+            '🕊️','🐇','🦝','🦨','🦡','🦫','🦦','🦥','🐁','🐀','🐿️','🦔',
+            '🌵','🎄','🌲','🌳','🌴','🪵','🌱','🌿','☘️','🍀','🎍','🪴','🎋','🍃','🍂','🍁','🌾','🪹','🪺',
+            '🍄','🌰','🦀','🌺','🌻','🌹','🥀','🌷','🌼','🌸','💐','🪷','🪻'
+          ],
+          '🍎': [
+            '🍏','🍎','🍐','🍊','🍋','🍌','🍉','🍇','🍓','🫐','🍈','🍒','🍑','🥭','🍍','🥥','🥝','🍅','🍆','🥑',
+            '🫛','🥦','🥬','🥒','🌶️','🫑','🌽','🥕','🫒','🧄','🧅','🥔','🍠','🫘','🥜','🌰',
+            '🍞','🥐','🥖','🫓','🥨','🥯','🥞','🧇','🧀','🍖','🍗','🥩','🥓','🍔','🍟','🍕','🌭','🥪','🌮','🌯',
+            '🍦','🍧','🍨','🍩','🍪','🎂','🍰','🧁','🥧','🍫','🍬','🍭','🍮','🍯',
+            '🍼','🥛','☕','🫖','🍵','🍶','🍾','🍷','🍸','🍹','🍺','🍻','🥂','🥃','🫗','🥤','🧋','🧃','🧉','🧊'
+          ],
+          '⚽': [
+            '⚽','🏀','🏈','⚾','🥎','🎾','🏐','🏉','🥏','🎱','🪀','🏓','🏸','🏒','🏑','🥍','🏏','🪃','🥅','⛳',
+            '🪁','🏹','🎣','🤿','🥊','🥋','🎽','🛹','🛼','🛷','⛸️','🥌','🎿','⛷️','🏂','🪂',
+            '🏆','🥇','🥈','🥉','🏅','🎖️','🏵️','🎗️','🎫','🎟️','🎪','🎭','🎨','🎬','🎤','🎧','🎼','🎹','🥁','🪘',
+            '🎷','🎺','🪗','🎸','🪕','🎻','🎲','♟️','🎯','🎳','🎮','🕹️','🧩','🪩'
+          ],
+          '💡': [
+            '📱','📲','💻','⌨️','🖥️','🖨️','🖱️','🖲️','💾','💿','📀','📷','📸','📹','🎥','📽️','📺','📻','🎙️','🎚️',
+            '🎛️','🧭','⏱️','⏲️','⏰','🕰️','⏳','⌛','📡','🔋','🔌','💡','🔦','🕯️','🧯','🗑️','🛢️','🛒',
+            '💰','💴','💵','💶','💷','🪙','💳','💎','⚖️','🪜','🧰','🪛','🔧','🔨','⚒️','🛠️','⛏️','🪚','🔩','⚙️',
+            '🪤','🧱','⛓️','🧲','🔫','💣','🪓','🔪','🗡️','⚔️','🛡️','🚬','⚰️','🪦','⚱️','🏺','🔮','📿','🧿','🪬'
+          ],
+          '🚗': [
+            '🚗','🚕','🚙','🚌','🚎','🏎️','🚓','🚑','🚒','🚐','🛻','🚚','🚛','🚜','🏍️','🛵','🦽','🦼','🛺','🚲',
+            '🛴','🛹','🛼','🚏','🛣️','🛤️','🛞','⛽','🛞','🚨','🚥','🚦','🛑','🚧',
+            '⛵','🛶','🚤','🛳️','⛴️','🛥️','🚢','✈️','🛩️','🛫','🛬','🪂','💺','🚁','🚟','🚠','🚡','🛰️','🚀','🛸'
+          ],
+          '✅': [
+            '✅','❌','❓','❔','❕','❗','‼️','⁉️','💯','🔅','🔆','⚠️','🚸','🔱','⚜️','♻️','✳️','❇️','🔰','💠'
+          ]
+        }
+
+        let html = '<div class="ih-emoji-tabs">'
+        const cats = Object.keys(emojis)
+        cats.forEach((cat, i) => {
+          html += `<button type="button" class="ih-emoji-tab${i === 0 ? ' active' : ''}" data-cat="${i}">${cat}</button>`
+        })
+        html += '</div><div class="ih-emoji-body">'
+
+        cats.forEach((cat, i) => {
+          html += `<div class="ih-emoji-grid${i === 0 ? '' : ' hidden'}" data-cat="${i}">`
+          emojis[cat].forEach(e => {
+            html += `<button type="button" class="ih-emoji-btn" data-emoji="${e}">${e}</button>`
+          })
+          html += '</div>'
+        })
+        html += '</div>'
+
+        this.state.emojiPicker.innerHTML = html
+
+        this.state.emojiPicker.addEventListener('click', (e) => {
+          const emoji = e.target.closest('.ih-emoji-btn')
+          if (emoji) {
+            this.editor.chain().focus().insertContent(emoji.dataset.emoji).run()
+            this.state.emojiPicker.style.display = 'none'
+            return
+          }
+          const tab = e.target.closest('.ih-emoji-tab')
+          if (tab) {
+            const idx = tab.dataset.cat
+            this.state.emojiPicker.querySelectorAll('.ih-emoji-tab').forEach(t => t.classList.toggle('active', t.dataset.cat === idx))
+            this.state.emojiPicker.querySelectorAll('.ih-emoji-grid').forEach(g => g.classList.toggle('hidden', g.dataset.cat !== idx))
+          }
+        })
+
+        this.emojiOutside = (e) => {
+          if (!this.state.emojiPicker.contains(e.target) && !e.target.closest('.ih-emoji-toggle')) {
+            this.state.emojiPicker.style.display = 'none'
+          }
+        }
+        document.addEventListener('click', this.emojiOutside)
+      }
+
+      this.state.emojiPicker.style.display = this.state.emojiPicker.style.display === 'none' ? '' : 'none'
+    }
+
+    onDestroy() {
+      if (this.editor) this.editor.destroy()
+      if (this.emojiOutside) document.removeEventListener('click', this.emojiOutside)
+    }
+  }
+</script>
+
+<style>
+  display: block;
+  border: 1px solid #d0d0d0;
+  border-radius: 6px;
+  overflow: hidden;
+  font: var(--font-default);
+  background: #fff;
+
+  @keyframes ih-slide-down {
+    from { max-height: 0; opacity: 0; overflow: hidden; }
+    to { max-height: 50px; opacity: 1; overflow: hidden; }
+  }
+
+  @keyframes ih-slide-up {
+    from { max-height: 50px; opacity: 1; overflow: hidden; }
+    to { max-height: 0; opacity: 0; overflow: hidden; }
+  }
+
+  .ih-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    padding: 4px 6px;
+    background: #fafafa;
+    border-bottom: 1px solid #e0e0e0;
+    animation: ih-slide-down 0.2s ease-out;
+
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 30px;
+      height: 30px;
+      padding: 0 6px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      color: #555;
+      font: var(--font-menu);
+      cursor: pointer;
+      transition: all 0.15s ease;
+
+      &:hover {
+        background: var(--menu-hover);
+        border-color: #d0d0d0;
+        color: #222;
+      }
+
+      &:active {
+        background: var(--menu-highlight);
+      }
+
+      &.active {
+        background: var(--menu-highlight);
+        border-color: #ccc;
+        color: #111;
+      }
+    }
+
+    .sep {
+      width: 1px;
+      height: 18px;
+      padding: 0;
+      margin: 0 4px;
+      background: #ddd;
+      border: none;
+      min-width: 1px;
+      cursor: default;
+      border-radius: 0;
+
+      &:hover {
+        background: #ddd;
+        border-color: transparent;
+      }
+    }
+
+    .ih-spacer {
+      flex: 1;
+    }
+
+    .ih-mode-btn {
+      font: var(--font-small);
+      font-family: ui-monospace, monospace;
+      color: #888;
+      padding: 0 8px;
+
+      &:hover {
+        color: #333;
+      }
+
+      &.active {
+        color: #333;
+        background: var(--menu-highlight);
+        border-color: #ccc;
+      }
+    }
+  }
+
+  .ih-emoji-picker {
+    border-bottom: 1px solid #e0e0e0;
+    background: #fff;
+    display: flex;
+    flex-direction: column;
+
+    .ih-emoji-tabs {
+      display: flex;
+      gap: 0;
+      padding: 2px 6px 0;
+      border-bottom: 1px solid #eee;
+      flex-shrink: 0;
+
+      button {
+        padding: 5px 8px 4px;
+        font-size: 17px;
+        border: none;
+        background: none;
+        cursor: pointer;
+        border-bottom: 2px solid transparent;
+        opacity: 0.5;
+        line-height: 1;
+        transition: opacity 0.1s;
+
+        &:hover { opacity: 0.8; }
+        &.active { opacity: 1; border-bottom-color: #555; }
+      }
+    }
+
+    .ih-emoji-body {
+      overflow-y: auto;
+      max-height: 350px;
+      padding: 6px 8px 8px;
+    }
+
+    .ih-emoji-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
+      gap: 1px;
+
+      &.hidden { display: none; }
+    }
+
+    .ih-emoji-btn {
+      width: 36px;
+      height: 36px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: none;
+      background: none;
+      font-size: 22px;
+      cursor: pointer;
+      border-radius: 6px;
+      padding: 0;
+      line-height: 1;
+      transition: background 0.1s, transform 0.1s;
+
+      &:hover {
+        background: var(--menu-hover);
+        transform: scale(1.2);
+      }
+    }
+  }
+
+  .ih-editor {
+    min-height: 105px;
+    max-height: 1000px;
+    overflow-y: auto;
+    padding: 7px 14px;
+
+    .tiptap {
+      outline: none;
+      min-height: 90px;
+
+      > * + * {
+        margin-top: 0.5em;
+      }
+
+      h2 { font: var(--font-title); margin: 0.5em 0 0.3em; }
+      h3 { font: var(--font-title); margin: 0.5em 0 0.3em; }
+
+      /* keep in sync with ui-markdown.fez - editor and viewer must space
+         paragraphs identically, or saved text opens up when it is reloaded */
+      p { margin: 0.3em 0 0.75em; }
+
+      ul, ol {
+        padding-left: 1.4em;
+        margin: 0.3em 0;
+      }
+
+      ul { list-style: disc; }
+      ol { list-style: decimal; }
+
+      li { margin: 0.1em 0; }
+      li > p { margin: 0; }
+
+      ul[data-type="taskList"] {
+        list-style: none;
+        padding-left: 0.2em;
+
+        li {
+          display: flex;
+          align-items: flex-start;
+          gap: 0.5em;
+
+          > label {
+            flex: 0 0 auto;
+            width: auto;
+            margin-top: 0.15em;
+            user-select: none;
+          }
+
+          > div {
+            flex: 1;
+
+            > p { margin: 0; }
+          }
+        }
+      }
+
+      blockquote {
+        border-left: 3px solid #d0d0d0;
+        padding-left: 12px;
+        margin: 0.5em 0;
+        color: #666;
+      }
+
+      code {
+        background: #f0f0f0;
+        padding: 1px 4px;
+        border-radius: 3px;
+      }
+
+      pre {
+        background: #f5f5f5;
+        padding: 10px 14px;
+        border-radius: 4px;
+        overflow-x: auto;
+
+        code {
+          background: none;
+          padding: 0;
+        }
+      }
+
+      hr {
+        border: none;
+        border-top: 1px solid #d0d0d0;
+        margin: 0.8em 0;
+      }
+
+      a {
+        color: #2563eb;
+        text-decoration: underline;
+      }
+
+      img {
+        max-width: 100%;
+        height: auto;
+        border-radius: 4px;
+        margin: 0.5em 0;
+      }
+
+      p.is-editor-empty:first-child::before {
+        content: attr(data-placeholder);
+        float: left;
+        color: #aaa;
+        pointer-events: none;
+        height: 0;
+      }
+
+      label input[type=checkbox] {
+        position: relative;
+        top: -2px;
+        zoom: 1.15;
+      }
+    }
+  }
+
+  .ih-md-textarea {
+    width: 100%;
+    min-height: 105px;
+    max-height: 1000px;
+    overflow-y: auto;
+    padding: 10px 14px;
+    border: none;
+    outline: none;
+    resize: none;
+    font: var(--font-menu);
+    font-family: ui-monospace, monospace;
+    color: #333;
+    background: #fff;
+    box-sizing: border-box;
+  }
+</style>
+
+<input fez:this="hiddenInput" type="hidden" name={props.name} />
+
+<div fez:this="toolbarEl" class="ih-toolbar">
+  <span fez:this="toolbarBtns">
+    <button type="button" onclick="fez.tbBold()" title="Bold (Ctrl+B)"><b>B</b></button>
+    <button type="button" onclick="fez.tbItalic()" title="Italic (Ctrl+I)"><i>I</i></button>
+    <button type="button" onclick="fez.tbStrike()" title="Strikethrough"><s>S</s></button>
+    <button type="button" onclick="fez.tbCode()" title="Inline code"><span class="font-code">cd</span></button>
+    <span class="sep"></span>
+    <button type="button" onclick="fez.tbH2()" title="Heading 2">H2</button>
+    <button type="button" onclick="fez.tbH3()" title="Heading 3">H3</button>
+    <span class="sep"></span>
+    <button type="button" onclick="fez.tbBulletList()" title="Bullet list">&#8226;</button>
+    <button type="button" onclick="fez.tbOrderedList()" title="Ordered list">1.</button>
+    <button type="button" onclick="fez.tbTaskList()" title="Task list">&#9745;</button>
+    <button type="button" onclick="fez.tbBlockquote()" title="Blockquote">&ldquo;</button>
+    <button type="button" onclick="fez.tbHr()" title="Horizontal rule">&mdash;</button>
+    <button type="button" onclick="fez.tbCodeBlock()" title="Code block">&#123;&#125;</button>
+    <span class="sep"></span>
+    <button type="button" onclick="fez.tbLink()" title="Link">&#128279;</button>
+    <button type="button" class="ih-emoji-toggle" onclick="fez.tbEmoji()" title="Emoji">&#9786;</button>
+  </span>
+  <span class="ih-spacer"></span>
+  <button type="button" fez:this="modeBtn" class="ih-mode-btn" onclick="fez.toggleMode()" title="Toggle markdown source">MD</button>
+</div>
+
+<div fez:this="emojiPicker" class="ih-emoji-picker" style="display:none"></div>
+
+<div fez:this="editorNode" class="ih-editor"></div>
+<textarea fez:this="mdTextarea" class="ih-md-textarea" style="display:none" oninput="fez.state.hiddenInput.value = this.value; fez.autoGrowMd()"></textarea>

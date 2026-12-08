@@ -1,0 +1,18 @@
+# go
+/bin/compiled/
+*.test
+
+# node / assets
+/node_modules
+/public/assets
+/public/manifest.json
+
+# runtime
+/log
+/tmp
+/.dboss
+*.log
+.env*
+
+# os
+.DS_Store

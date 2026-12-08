@@ -1,0 +1,136 @@
+<info>
+  <ul>
+    <li>The space's tasks by when they are due: Overdue, Today, Upcoming, No date and Done, each by time; above them a field that adds a task by name and a search</li>
+    <li>The search keeps the tasks whose name, tags or assignees hold every word typed, ignoring case and accents; it lives in <code>?q=</code>, so a reload keeps it</li>
+    <li>A click on a group title collapses or expands the group; the collapsed groups are remembered</li>
+    <li>Props: <code>space</code> (full export, with its users), <code>tasks</code> (shorts)</li>
+  </ul>
+</info>
+
+<script>
+  // the groups in display order: key, title, title color
+  const GROUPS = [
+    ['overdue', 'Overdue', 'text-red-600'],
+    ['today', 'Today', 'text-indigo-600'],
+    ['upcoming', 'Upcoming', 'text-stone-600'],
+    ['someday', 'No date', 'text-stone-600'],
+    ['done', 'Done', 'text-stone-400'],
+  ]
+
+  // groupOf is the key of the task's group; now and the day bounds are Unix seconds
+  function groupOf(task, now, today, tomorrow) {
+    if (task.status_sid === 'done') return 'done'
+    // late: its finish passed, or it has only a start and that was before today
+    const late = task.end_at != null ? task.end_at < now : task.start_at != null && task.start_at < today
+    if (late) return 'overdue'
+    const when = TaskView.when(task)
+    if (when == null) return 'someday'
+    return when < tomorrow ? 'today' : 'upcoming'
+  }
+
+  // fold is text lower-cased without accents, for search: "Jučer" -> "jucer"
+  const fold = (text) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/đ/g, 'd')
+
+  // matcher is a test of a task against the query's words (all must match its name, tags or
+  // assignees); null for a blank query
+  function matcher(query, users) {
+    const words = fold(query).split(/\s+/).filter(Boolean)
+    if (!words.length) return null
+    const people = Object.fromEntries(users.map((u) => [u.ref, `${u.name} ${u.email}`]))
+    return (task) => {
+      const text = fold([task.name, ...task.tags, ...task.user_refs.map((ref) => people[ref] || '')].join(' '))
+      return words.every((word) => text.includes(word))
+    }
+  }
+
+  class {
+    PROPS = {
+      space: Object,
+      tasks: Array,
+    }
+
+    init() {
+      this.state.query = new URLSearchParams(location.search).get('q') || ''
+      this.state.collapsed = Fez.localStorage.get('tasks:collapsed', [])
+    }
+
+    // toggle collapses or expands the group key
+    toggle(key) {
+      const collapsed = this.state.collapsed.filter((k) => k !== key)
+      if (collapsed.length === this.state.collapsed.length) collapsed.push(key)
+      this.state.collapsed = collapsed
+      Fez.localStorage.set('tasks:collapsed', collapsed)
+    }
+
+    get groups() {
+      const now = Date.now() / 1000
+      const groups = GROUPS.map(([key, title, tone]) => ({ key, title, tone, tasks: [] }))
+      const matches = matcher(this.state.query, this.props.space.users)
+      for (const task of this.props.tasks) {
+        if (matches && !matches(task)) continue
+        const key = groupOf(task, now, TaskView.day(0), TaskView.day(1))
+        groups.find((g) => g.key === key).tasks.push(task)
+      }
+      const when = (task) => TaskView.when(task) ?? Infinity
+      for (const g of groups) g.tasks.sort((a, b) => when(a) - when(b) || a.created_at - b.created_at)
+      return groups.filter((g) => g.tasks.length)
+    }
+
+    // search shows the tasks matching value and keeps it in the URL (?q=) for reloads
+    search(value) {
+      this.state.query = value
+      const url = new URL(location.href)
+      if (value.trim()) url.searchParams.set('q', value)
+      else url.searchParams.delete('q')
+      Fez.pjax.replace(url.pathname + url.search)
+    }
+
+    async onSubmit(data) {
+      const name = (data.name || '').trim()
+      if (!name) return
+      try {
+        await TaskView.add({ space_ref: this.props.space.ref, name })
+        this.state.quickInput.value = ''
+        TaskView.reload()
+      } catch {
+        // Api toasted why
+      }
+    }
+  }
+</script>
+
+<div class="mb-8 flex flex-col gap-2 t:flex-row">
+  <form class="flex min-w-0 flex-1 gap-2">
+    <input class="field" type="text" name="name" fez:this="quickInput" placeholder="Add a task and press Enter" autocomplete="off" maxlength="255" />
+    <button class="btn-primary">Add</button>
+  </form>
+  <label class="relative block t:w-72">
+    <span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-stone-400"><ui-icon name="magnifying-glass" size="16"></ui-icon></span>
+    <input class="field pl-9" type="search" aria-label="Search tasks" placeholder="Search tasks" autocomplete="off" value={state.query} oninput="fez.search(this.value)" />
+  </label>
+</div>
+
+{#each groups as group}
+  <section class="mb-8">
+    <h2 class={'mb-2 text-xs font-semibold uppercase tracking-wide ' + group.tone}>
+      <button type="button" class="-ml-1 flex cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 uppercase tracking-wide hover:bg-stone-100" aria-expanded={state.collapsed.includes(group.key) ? 'false' : 'true'} onclick="fez.toggle('{group.key}')">
+        <span class={'flex transition-transform ' + (state.collapsed.includes(group.key) ? '' : 'rotate-90')}><ui-icon name="caret-right" size="12"></ui-icon></span>
+        {group.title}
+        <span class="font-normal text-stone-400">{group.tasks.length}</span>
+      </button>
+    </h2>
+    {#if !state.collapsed.includes(group.key)}
+      <div class="divide-y divide-stone-100 overflow-hidden rounded-xl border border-stone-200 bg-white">
+        {#each group.tasks as task (task.ref)}
+          <part-task :task="task" :users="props.space.users"></part-task>
+        {/each}
+      </div>
+    {/if}
+  </section>
+{:else}
+  {#if state.query.trim()}
+    <div class="rounded-xl border border-dashed border-stone-300 p-12 text-center text-stone-500">No tasks match "{state.query}".</div>
+  {:else}
+    <div class="rounded-xl border border-dashed border-stone-300 p-12 text-center text-stone-500">No tasks yet. Add the first one above.</div>
+  {/if}
+{/each}
