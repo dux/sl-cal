@@ -6,7 +6,7 @@
 import { nodeResolve } from '@rollup/plugin-node-resolve'
 import terser from '@rollup/plugin-terser'
 import livereload from 'rollup-plugin-livereload'
-import fezPlugin from 'fez/plugin'
+import fezPlugin from '@dinoreic/fez/plugin'
 
 const production = !process.env.ROLLUP_WATCH
 

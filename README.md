@@ -21,41 +21,16 @@ The token works as `Authorization: Bearer <token>` for 30 days, with the user's 
 * [Docker](https://www.docker.com) (or [OrbStack](https://orbstack.dev)), only for `bin/test-firebird3`
 * [dboss](https://github.com/dux/dboss) (optional, runs the app and the asset watch together)
 
-## Linked libraries
-
-Two in-house frontend libraries are used from local checkouts, not from a registry:
-
-| Library | Repo | Linked from |
-|---|---|---|
-| fez | [github.com/dux/fez](https://github.com/dux/fez) | `./package.json` `link:../libs/fez` |
-| postwind | [github.com/dux/postwind](https://github.com/dux/postwind) | `./package.json` `file:../libs/postwind` |
-
-So `libs/` sits next to the app's folder:
-
-```
-web_apps/            (on Mac e.g. ~/dev/web, with ~/dev/web/libs a link to ~/dev/libs)
-  libs/
-    fez/
-    postwind/
-  sl-cal/
-```
-
 ## Install
 
 ```sh
-# 1. libraries, next to the app folder
-git clone git@github.com:dux/postwind.git ../libs/postwind
-git clone git@github.com:dux/fez.git      ../libs/fez
-(cd ../libs/fez && bun install && bun run build)   # fez does not commit its dist/
-
-# 2. app, from its folder
 go mod download
-bun install
-bun run build        # app/assets -> public/assets/app.js (minified)
-cp .env.dev .env     # then fill it in; on Mac the defaults need nothing
+bun install         # Fez (@dinoreic/fez) and PostWind from npm
+bun run build       # app/assets -> public/assets/app.js (minified)
+cp .env.dev .env    # then fill it in; on Mac the defaults need nothing
 
-# 3. database: on Mac bin/app creates ./data/sl_cal.fdb on the local Firebird server on first run
-bin/app seed         # migrates, then seeds dev users and two demo spaces with 100 tasks each
+# database: on Mac bin/app creates ./data/sl_cal.fdb on the local Firebird server on first run
+bin/app seed        # migrates, then seeds dev users and two demo spaces with 100 tasks each
 ```
 
 ## Run on Mac (development)

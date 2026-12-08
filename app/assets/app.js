@@ -1,7 +1,7 @@
 // The one app bundle. Order matters: the fez runtime first, then the app's helpers (each may use
 // the ones above it), then the components.
 
-import 'fez'
+import '@dinoreic/fez'
 
 import './js/request.js'
 import './js/postwind.js'

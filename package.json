@@ -10,8 +10,8 @@
   "devDependencies": {
     "@rollup/plugin-node-resolve": "^15.3.0",
     "@rollup/plugin-terser": "^0.4.4",
-    "fez": "link:../libs/fez",
-    "postwind": "file:../libs/postwind",
+    "@dinoreic/fez": "^4.1.1",
+    "postwind": "^1.5.2",
     "rollup": "^4.59.0",
     "rollup-plugin-livereload": "^2.0.0"
   }
