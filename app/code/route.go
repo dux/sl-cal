@@ -12,15 +12,19 @@ import (
 const publicDir = "public"
 
 // registerRoutes wires every page: sign-in, the space's task list, calendar and days, the task
-// dialog.
+// dialog, the user profile with its LLM link and the LLM help and API (route_llm.go).
 func registerRoutes(app *lux.App) {
 	app.Before(serveAsset)
+	app.Before(authenticateLLM)
 	app.Funcs(viewFuncs(app))
 	app.Get("/{$}", home)
 	app.Get("/spaces/{ref}", spaceTasksPage)
 	app.Get("/spaces/{ref}/calendar", spaceCalendarPage)
 	app.Get("/spaces/{ref}/days", spaceDaysPage)
 	app.Get("/tasks/{ref}/dialog", taskDialogPage)
+	app.Get("/profile", profilePage)
+	app.Get("/llm", llmHelp)
+	registerLLMActions(app)
 }
 
 func serveAsset(c *lux.Ctx) error {

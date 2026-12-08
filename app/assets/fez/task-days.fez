@@ -333,7 +333,7 @@
                 <button type="button" class="absolute inset-x-0 block cursor-pointer border-t border-stone-100 hover:bg-stone-50" style:top={h.top + 'px'} style:height={state.board.hourPx + 'px'} title="New task at this hour" onclick="fez.addAt({col.offset}, {h.hour})"></button>
               {/each}
               {#each col.events as ev (ev.task.ref)}
-                <button type="button" draggable="true" ondragstart="fez.dragStart(event, '{ev.task.ref}')" ondragend="fez.dragEnd()" class={eventClass(ev.task)} style:top={ev.top + 'px'} style:height={ev.height + 'px'} style:left={'calc(' + ev.left + '% + 2px)'} style:width={'calc(' + ev.width + '% - 4px)'} title={ev.task.name + ' ' + range(ev.task) + ' — Drag to reschedule'} onclick="fez.open('{ev.task.ref}')">
+                <button type="button" draggable="true" ondragstart="fez.dragStart(event, '{ev.task.ref}')" ondragend="fez.dragEnd()" class={eventClass(ev.task)} style:top={ev.top + 'px'} style:height={ev.height + 'px'} style:left={'calc(' + ev.left + '% + 2px)'} style:width={'calc(' + ev.width + '% - 4px)'} title={ev.task.name + ' ' + range(ev.task) + ' - Drag to reschedule'} onclick="fez.open('{ev.task.ref}')">
                   <span class="block truncate font-medium">{ev.task.name}</span>
                   {#if ev.height >= 40}
                     <span class="block truncate tabular-nums opacity-70">{range(ev.task)}</span>

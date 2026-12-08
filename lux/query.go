@@ -153,3 +153,12 @@ func loadOne(ctx context.Context, db *Conn, s *schema, cond string, args ...any)
 	}
 	return objs[0], nil
 }
+
+// loadByRef is an unchecked load of the row ref of s; nil when there is none. A string that is no
+// ref matches nothing: Firebird would refuse it as a parameter longer than the ref column.
+func loadByRef(ctx context.Context, db *Conn, s *schema, ref string) (Model, error) {
+	if !refPattern.MatchString(ref) {
+		return nil, nil
+	}
+	return loadOne(ctx, db, s, "ref = ?", ref)
+}

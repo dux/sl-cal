@@ -100,7 +100,7 @@ func (a *App) cascade(ctx context.Context, db *Conn, keys []change) ([]change, e
 		if !s.isInvalidator() {
 			continue
 		}
-		obj, err := loadOne(ctx, db, s, "ref = ?", keys[i].ref)
+		obj, err := loadByRef(ctx, db, s, keys[i].ref)
 		if err != nil {
 			return nil, err
 		}

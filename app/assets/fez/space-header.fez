@@ -97,7 +97,9 @@
         <ui-icon name="plus" size="16"></ui-icon>
         <span class="hidden t:inline">New task</span>
       </button>
-      <ui-avatar :user="props.user" size="32"></ui-avatar>
+      <button type="button" class="rounded-full" title="User profile" aria-label="User profile" onclick="Dialog.big('/profile')">
+        <ui-avatar :user="props.user" size="32"></ui-avatar>
+      </button>
       <button type="button" class="btn-ghost px-2 t:px-3" title="Sign out" onclick="fez.logout()">
         <ui-icon name="sign-out" size="18"></ui-icon>
         <span class="hidden t:inline">Sign out</span>

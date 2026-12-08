@@ -9,17 +9,21 @@ import (
 	"github.com/dux/sl-cal/lux"
 )
 
-// seedTaskCount is how many tasks the seed keeps in the dev space.
+// seedTaskCount is how many tasks the seed keeps in each demo owner's space.
 const seedTaskCount = 100
 
-// seedUsers sign in on every seed and share the first one's space. The first has no name: their
+// seedUsers sign in on every seed and share each demo owner's space. The first has no name: their
 // first AuthCog sign-in fills it in.
 var seedUsers = []lux.Profile{
 	{Email: "rejotl@gmail.com"},
 	{Email: "ana@example.com", Name: "Ana Friend"},
 	{Email: "ivan@example.com", Name: "Ivan"},
 	{Email: "luka@example.com", Name: "Luka"},
+	{Email: "slobodanloncarevic@gmail.com", Name: "Slobodan Loncarevic"},
 }
+
+// seedSpaceOwners are the seed users whose own space the seed fills.
+var seedSpaceOwners = []string{"rejotl@gmail.com", "slobodanloncarevic@gmail.com"}
 
 // seedSpread is where the seed's tasks fall: count, first and last day as offsets from today;
 // dated false is the tasks without a date. The counts add up to seedTaskCount.
@@ -50,9 +54,9 @@ var seedNames = []string{
 
 var seedTags = []string{"work", "home", "finance", "family", "health"}
 
-// seed is the OnSeed step (bin/app seed, refused in production): the seedUsers, sharing the first
-// one's space, so AuthCog or `?uref=rejotl@gmail.com` signs in to it, and the space topped up to
-// seedTaskCount tasks around today. Once the space has that many it adds none.
+// seed is the OnSeed step (bin/app seed, refused in production): the seedUsers, and each demo
+// owner's own space shared with all of them and topped up to seedTaskCount tasks around today, so
+// AuthCog or `?uref=rejotl@gmail.com` signs in to one. A space that has that many gets none.
 func seed(ctx context.Context, app *lux.App) error {
 	sys := lux.AsSystem(app.NewCtx(ctx))
 	users := make([]*User, len(seedUsers))
@@ -63,37 +67,49 @@ func seed(ctx context.Context, app *lux.App) error {
 		}
 		users[i] = u
 	}
-	space, err := defaultSpace(sys, users[0].Ref)
-	if err != nil {
-		return err
-	}
-	have, err := lux.Select[Task](sys).Where("space_ref = ?", space.Ref).Count()
-	if err != nil {
-		return err
-	}
 	return lux.Tx(sys, func(c *lux.Ctx) error {
-		joined := len(space.UserRefs)
 		for _, u := range users {
-			if !slices.Contains(space.UserRefs, u.Ref) {
-				space.UserRefs = append(space.UserRefs, u.Ref)
-			}
-		}
-		if len(space.UserRefs) != joined {
-			if err := c.Update(space); err != nil {
-				return err
-			}
-		}
-		if have >= seedTaskCount {
-			return nil
-		}
-		for _, t := range seedTasks(time.Now().UTC().Truncate(24*time.Hour), users)[have:] {
-			t.SpaceRef = space.Ref
-			if err := c.Create(t); err != nil {
-				return err
+			if slices.Contains(seedSpaceOwners, u.Email) {
+				if err := seedSpace(c, u, users); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
 	})
+}
+
+// seedSpace shares owner's own space with users and tops it up to seedTaskCount tasks.
+func seedSpace(c *lux.Ctx, owner *User, users []*User) error {
+	space, err := defaultSpace(c, owner.Ref)
+	if err != nil {
+		return err
+	}
+	have, err := lux.Select[Task](c).Where("space_ref = ?", space.Ref).Count()
+	if err != nil {
+		return err
+	}
+	joined := len(space.UserRefs)
+	for _, u := range users {
+		if !slices.Contains(space.UserRefs, u.Ref) {
+			space.UserRefs = append(space.UserRefs, u.Ref)
+		}
+	}
+	if len(space.UserRefs) != joined {
+		if err := c.Update(space); err != nil {
+			return err
+		}
+	}
+	if have >= seedTaskCount {
+		return nil
+	}
+	for _, t := range seedTasks(time.Now().UTC().Truncate(24*time.Hour), users)[have:] {
+		t.SpaceRef = space.Ref
+		if err := c.Create(t); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // seedTasks are the seed's tasks around today as seedSpread places them, the same on every run:

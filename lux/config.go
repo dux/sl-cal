@@ -124,8 +124,8 @@ func ReadDotEnv() (map[string]string, error) {
 	return vars, nil
 }
 
-// dotEnvKeys are the env vars lux reads (LoadConfig, Main).
-var dotEnvKeys = []string{"LUX_ENV", "HOST", "PORT", "SECRET", "DB_URL"}
+// dotEnvKeys are the env vars lux reads (LoadConfig, Main), and the test database of luxtest.DB.
+var dotEnvKeys = []string{"LUX_ENV", "HOST", "PORT", "SECRET", "DB_URL", "TEST_DB_URL"}
 
 // LoadDotEnv sets the ReadDotEnv vars the environment does not set already, so the real
 // environment wins over .env.local, which wins over .env. Call it before LoadConfig.
@@ -221,7 +221,12 @@ func LoadConfig(target interface{ luxConfig() *Config }, path string) error {
 	if v := os.Getenv("DB_URL"); v != "" {
 		cfg.DB.URL = v
 	}
-	if cfg.DB.URL != "" && !strings.Contains(cfg.DB.URL, "://") {
+	switch {
+	case cfg.DB.URL == "" || strings.Contains(cfg.DB.URL, "://"):
+	case strings.Contains(cfg.DB.URL, "@"):
+		// the driver's own form, user:password@host:3050/path/db.fdb
+		cfg.DB.URL = "firebird://" + cfg.DB.URL
+	default:
 		if err := cfg.localDB(); err != nil {
 			return err
 		}
@@ -233,9 +238,6 @@ func LoadConfig(target interface{ luxConfig() *Config }, path string) error {
 // URL of that file on this machine's Firebird server, as SYSDBA with the password the Firebird
 // installer sets, and makes the file's directory; NewWithConfig creates a missing file.
 func (c *Config) localDB() error {
-	if strings.Contains(c.DB.URL, "@") {
-		return errors.New("config: db.url: a server URL starts with firebird://")
-	}
 	if runtime.GOOS == "windows" {
 		return errors.New("config: db.url: on Windows give the full URL, firebird://SYSDBA:password@localhost:3050/C:/path/db.fdb")
 	}

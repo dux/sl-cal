@@ -268,8 +268,16 @@ func (c *Ctx) Bearer() (token string, ok bool) {
 // outside production, so the app has no token of its own to check.
 func (c *Ctx) Impersonated() bool { return c.devUser }
 
+// lookupUser is the user whose email or ref is who, nil when there is none or who is neither (an
+// API token): Firebird refuses a parameter longer than its column.
 func (a *App) lookupUser(ctx context.Context, who string) (Model, error) {
-	return loadOne(ctx, a.DB(), a.users.s, "lower(email) = lower(?) OR ref = ?", who, who)
+	switch {
+	case refPattern.MatchString(who):
+		return loadOne(ctx, a.DB(), a.users.s, "lower(email) = lower(?) OR ref = ?", who, who)
+	case strings.Contains(who, "@"):
+		return loadOne(ctx, a.DB(), a.users.s, "lower(email) = lower(?)", who)
+	}
+	return nil, nil
 }
 
 // baseHost is Config.Host's lowercased hostname, "" if it doesn't parse.

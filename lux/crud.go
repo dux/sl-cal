@@ -127,7 +127,7 @@ func registerCRUD(app *App, s *schema, o registerOptions) {
 func findChecked(c *Ctx, s *schema, fields map[string]json.RawMessage) (Model, error) {
 	var ref string
 	_ = json.Unmarshal(fields["ref"], &ref)
-	obj, err := loadOne(c.Context(), c.DB(), s, "ref = ?", ref)
+	obj, err := loadByRef(c.Context(), c.DB(), s, ref)
 	if err != nil {
 		return nil, err
 	}

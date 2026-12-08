@@ -24,11 +24,20 @@ func TestMain(m *testing.M) {
 	if err := os.Chdir("../.."); err != nil {
 		panic(err)
 	}
-	// the test section is self-contained: no env secret or database, but TEST_DB_URL (bin/test-firebird3)
+	// the test section is self-contained: no env secret or database, but TEST_DB_URL, from the
+	// environment (bin/test-firebird3) or .env.local, names the test server and folder
 	for _, key := range []string{"SECRET", "DB_URL"} {
 		os.Unsetenv(key)
 	}
-	if url := os.Getenv("TEST_DB_URL"); url != "" {
+	url := os.Getenv("TEST_DB_URL")
+	if url == "" {
+		vars, err := lux.ReadDotEnv()
+		if err != nil {
+			panic(err)
+		}
+		url = vars["TEST_DB_URL"]
+	}
+	if url != "" {
 		os.Setenv("DB_URL", url)
 	}
 	os.Setenv("LUX_ENV", "test")

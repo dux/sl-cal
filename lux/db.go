@@ -60,7 +60,13 @@ func FindBy[T any, PT interface {
 	if _, ok := s.byColumn[column]; !ok {
 		panic(fmt.Sprintf("lux: %s has no column %q", s.name, column))
 	}
-	obj, err := loadOne(c.Context(), c.DB(), s, ident(column)+" = ?", value)
+	var obj Model
+	var err error
+	if ref, ok := value.(string); ok && column == "ref" {
+		obj, err = loadByRef(c.Context(), c.DB(), s, ref)
+	} else {
+		obj, err = loadOne(c.Context(), c.DB(), s, ident(column)+" = ?", value)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +101,7 @@ func (a *App) cachedRow(ctx context.Context, s *schema, ref string) (Model, erro
 	raw, err := a.rows.FetchSince(key, a.Config.Cache.TTL, since, func() ([]byte, error) {
 		hit = false
 		// shared by concurrent callers, so one canceled request does not fail the others
-		obj, err := loadOne(fillCtx(context.WithoutCancel(ctx), "row"), a.DB(), s, "ref = ?", ref)
+		obj, err := loadByRef(fillCtx(context.WithoutCancel(ctx), "row"), a.DB(), s, ref)
 		if err != nil {
 			return nil, err
 		}

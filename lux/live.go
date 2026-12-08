@@ -25,7 +25,7 @@ func FindFor[T any, PT interface {
 	*T
 	Model
 }](c *Ctx, ref string, a Action) (PT, error) {
-	m, err := loadOne(c.Context(), c.DB(), schemaOf[T](c.App), "ref = ?", ref)
+	m, err := loadByRef(c.Context(), c.DB(), schemaOf[T](c.App), ref)
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,45 @@
+<script>
+  class {
+    revoke(node) {
+      Dialog.inlineConfirm(node, 'Revoke LLM links and sign out on all devices?', {
+        callback: async () => {
+          try {
+            await Api('auth/logout_all')
+            location.href = '/'
+          } catch {
+            // Api displays the error.
+          }
+        },
+      })
+    }
+
+    async copyLink() {
+      try {
+        await navigator.clipboard.writeText(this.props.llm_url)
+        Toast.ok('LLM link copied')
+      } catch {
+        Toast.error('Select and copy the link below')
+      }
+    }
+  }
+</script>
+
+<section class="p-6">
+  <h1 class="text-xl font-semibold">User profile</h1>
+  <div class="mt-4 flex items-center gap-3">
+    <ui-avatar :user="props.user" size="40"></ui-avatar>
+    <div>
+      <p class="font-medium">{props.user.name}</p>
+      <p class="text-sm text-stone-600">{props.user.email}</p>
+    </div>
+  </div>
+  <h2 class="mt-6 font-semibold">LLM API link</h2>
+  <p class="mt-2 text-sm text-stone-600">Give this link to your LLM to add, search, update and manage your tasks. It includes your API token and simple instructions.</p>
+  <input class="mt-3 w-full rounded-md border border-stone-300 p-2 text-sm" aria-label="LLM API link" value={props.llm_url} readonly onclick="this.select()" />
+  <div class="mt-3 flex gap-2">
+    <button type="button" class="btn-primary" onclick="fez.copyLink()">Copy LLM link</button>
+    <a class="btn" href={props.llm_url} target="_blank" rel="noopener noreferrer" data-pjax="false">Open instructions</a>
+  </div>
+  <p class="mt-3 text-sm text-stone-600">Keep this link private. It grants access to your tasks and shared spaces for 30 days. Signing out everywhere revokes it.</p>
+  <button type="button" class="btn mt-3" onclick="fez.revoke(this)">Revoke links and sign out everywhere</button>
+</section>

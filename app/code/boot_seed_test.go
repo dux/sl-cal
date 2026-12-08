@@ -8,8 +8,8 @@ import (
 	"github.com/dux/sl-cal/lux"
 )
 
-// The seed fills the first seed user's space with 100 tasks spread over the days around today,
-// shared with Ana, Ivan and Luka, who also get tasks; a second run adds none.
+// Both demo owners get 100 tasks in their own default space, shared with every
+// seed user. A second run adds no duplicates to either space.
 func TestSeed(t *testing.T) {
 	ta := newTestApp(t)
 	for range 2 {
@@ -17,7 +17,14 @@ func TestSeed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	dev, err := lux.FindBy[User](ta.sys(), "email", seedUsers[0].Email)
+	for _, email := range seedSpaceOwners {
+		t.Run(email, func(t *testing.T) { checkSeedSpace(t, ta, email) })
+	}
+}
+
+func checkSeedSpace(t *testing.T, ta *testApp, ownerEmail string) {
+	t.Helper()
+	dev, err := lux.FindBy[User](ta.sys(), "email", ownerEmail)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +68,8 @@ func TestSeed(t *testing.T) {
 		}
 	}
 
-	for _, email := range []string{"ana@example.com", "ivan@example.com", "luka@example.com"} {
+	for _, profile := range seedUsers {
+		email := profile.Email
 		u, err := lux.FindBy[User](ta.sys(), "email", email)
 		if err != nil {
 			t.Fatal(err)
