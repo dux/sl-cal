@@ -24,6 +24,7 @@ import './fez/task-list.fez'
 import './fez/task-calendar.fez'
 import './fez/task-days.fez'
 import './fez/task-new.fez'
+import './fez/task-reschedule.fez'
 import './fez/task-options.fez'
 import './fez/task-dialog.fez'
 

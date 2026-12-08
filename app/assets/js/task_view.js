@@ -3,6 +3,19 @@
 
 export const statuses = [['todo', 'To do'], ['doing', 'In progress'], ['done', 'Done']]
 export const priorities = [[3, 'High'], [2, 'Normal'], [1, 'Low']]
+export const durations = [[10, '10 min'], [30, '30 min'], [60, '60 min'], [240, '4 sata']]
+
+export function durationMinutes(task) {
+  return task.start_at != null && task.end_at != null ? (task.end_at - task.start_at) / 60 : null
+}
+
+// Store duration through the existing calendar endpoints, so dragging keeps it intact.
+export function durationParams(start, minutes) {
+  return {
+    start_at: start == null ? null : new Date(start * 1000).toISOString(),
+    end_at: start == null ? null : new Date((start + minutes * 60) * 1000).toISOString(),
+  }
+}
 
 export const statusLabel = (sid) => statuses.find((s) => s[0] === sid)?.[1] || sid
 export const priorityLabel = (id) => priorities.find((p) => p[0] === id)?.[1] || ''
@@ -127,6 +140,16 @@ export function range(task, withDay = true) {
 
 // when is a task's place in time: its start, else its finish; null without either
 export const when = (task) => task.start_at ?? task.end_at
+
+// Move the task's dated endpoints together, preserving duration and missing endpoints.
+export function rescheduleParams(task, unix) {
+  const delta = unix - when(task)
+  const params = {}
+  for (const key of ['start_at', 'end_at']) {
+    if (task[key] != null) params[key] = new Date((task[key] + delta) * 1000).toISOString()
+  }
+  return params
+}
 
 // day is the local midnight offset days from today, in Unix seconds: day(0) today, day(-1) yesterday
 export function day(offset) {

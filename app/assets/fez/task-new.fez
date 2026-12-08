@@ -1,6 +1,6 @@
 <info>
   <ul>
-    <li>The New task dialog (<code>TaskView.create</code>): name, start and finish; once created the task opens in its dialog</li>
+    <li>The New task dialog (<code>TaskView.create</code>): name, start and duration; once created the task opens in its dialog</li>
     <li>Props: <code>space_ref</code>, <code>start</code> (a datetime-local value to prefill, optional)</li>
   </ul>
 </info>
@@ -9,6 +9,7 @@
   class {
     init() {
       this.state.busy = false
+      this.state.start = this.props.start || ''
     }
 
     onMount() {
@@ -23,8 +24,7 @@
         const task = await TaskView.add({
           space_ref: this.props.space_ref,
           name,
-          start_at: TaskView.fromInput(data.start_at),
-          end_at: TaskView.fromInput(data.end_at),
+          ...TaskView.durationParams(data.start_at ? new Date(data.start_at).getTime() / 1000 : null, Number(data.duration || 30)),
         })
         Dialog.close()
         TaskView.saved(task)
@@ -46,11 +46,18 @@
   <div class="mb-6 grid grid-cols-2 gap-3">
     <div>
       <label class="field-label" for="new-task-start">Start</label>
-      <input id="new-task-start" class="field" type="datetime-local" name="start_at" value={props.start || ''} />
+      <input id="new-task-start" class="field" type="datetime-local" name="start_at" value={state.start} onchange="fez.state.start = this.value" />
     </div>
     <div>
-      <label class="field-label" for="new-task-end">Finish</label>
-      <input id="new-task-end" class="field" type="datetime-local" name="end_at" />
+      <label class="field-label" for="new-task-duration">Duration</label>
+      <select id="new-task-duration" class="field" name="duration" disabled={!state.start}>
+        {#each TaskView.durations as item}
+          <option value={item[0]} selected={item[0] === 30}>{item[1]}</option>
+        {/each}
+      </select>
+      {#if !state.start}
+        <p class="mt-2 text-xs text-stone-500">Prvo odaberi početak zadatka.</p>
+      {/if}
     </div>
   </div>
   <div class="flex justify-end gap-2">

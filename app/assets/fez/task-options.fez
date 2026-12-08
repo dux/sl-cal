@@ -1,6 +1,6 @@
 <info>
   <ul>
-    <li>The options column of the task dialog: status (with the one before and after), assignees, priority, start and finish, delete</li>
+    <li>The options column of the task dialog: status, assignees, priority, start and duration, delete</li>
     <li>Props: <code>task</code> (full export), <code>space</code> (full export: the users offered as assignees)</li>
     <li>Every change saves through <code>TaskView.update</code>; the dialog hands the answer back as the new <code>task</code></li>
   </ul>
@@ -51,8 +51,23 @@
       this.save({ user_refs: refs.includes(ref) ? refs.filter((r) => r !== ref) : [...refs, ref] }, 'assignees')
     }
 
-    setTime(field, value) {
-      this.save({ [field]: TaskView.fromInput(value) }, field === 'start_at' ? 'start' : 'finish')
+    get duration() {
+      return TaskView.durationMinutes(this.props.task)
+    }
+
+    get customDuration() {
+      return this.duration != null && !TaskView.durations.some(([minutes]) => minutes === this.duration)
+    }
+
+    setStart(value) {
+      const start = value ? new Date(value).getTime() / 1000 : null
+      this.save(TaskView.durationParams(start, this.duration ?? 30), 'start')
+    }
+
+    setDuration(value) {
+      const minutes = Number(value)
+      if (this.props.task.start_at == null || !TaskView.durations.some(([n]) => n === minutes)) return
+      this.save(TaskView.durationParams(this.props.task.start_at, minutes), 'duration')
     }
 
     remove(node) {
@@ -106,11 +121,24 @@
 </ui-section>
 
 <ui-section title="Start" icon="calendar-plus">
-  <input class="field" type="datetime-local" value={TaskView.toInput(props.task.start_at)} onchange="fez.setTime('start_at', this.value)" />
+  <input class="field" type="datetime-local" aria-label="Start" value={TaskView.toInput(props.task.start_at)} onchange="fez.setStart(this.value)" />
 </ui-section>
 
-<ui-section title="Finish / Target date" icon="calendar-check">
-  <input class="field" type="datetime-local" value={TaskView.toInput(props.task.end_at)} onchange="fez.setTime('end_at', this.value)" />
+<ui-section title="Duration" icon="calendar-check">
+  <select class="field" aria-label="Duration" disabled={props.task.start_at == null} onchange="fez.setDuration(this.value)">
+    {#if duration == null}
+      <option value="" selected disabled>Odaberi trajanje</option>
+    {/if}
+    {#if customDuration}
+      <option value={duration} selected disabled>{duration} min (trenutno)</option>
+    {/if}
+    {#each TaskView.durations as item}
+      <option value={item[0]} selected={duration === item[0]}>{item[1]}</option>
+    {/each}
+  </select>
+  {#if props.task.start_at == null}
+    <p class="mt-2 text-xs text-stone-500">Prvo odaberi početak zadatka.</p>
+  {/if}
 </ui-section>
 
 <div class="mt-8 border-t border-stone-200 pl-9 pt-5">

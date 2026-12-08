@@ -2,6 +2,7 @@
   <ul>
     <li>The space's dated tasks in five calendar columns by the day they fall on (<code>TaskView.bucket</code>): Past, Yesterday, Today, Tomorrow, Future</li>
     <li>Yesterday, Today and Tomorrow are time grids over working hours (08-18, stretched to fit their tasks): a task sits at its time and overlapping tasks share the width, as on a calendar; a click on an hour adds a task at that hour</li>
+    <li>Drag any task between all five columns, keeping its duration. Timed grids snap to 15 minutes; Past and Future ask for a date and time before saving</li>
     <li>Past (newest first) and Future stack task cards; on desktop they scroll within the grid's height</li>
     <li>Today, Tomorrow and Future have <code>+ Add</code>, a new task starting that day (Future: the day after tomorrow) at 09:00</li>
     <li>A click on a column title focuses it: the others shrink to strips with a vertical title (on a phone, to their title row), a click on a strip focuses that column, another on the focused title shows all again; the focus is remembered</li>
@@ -123,7 +124,7 @@
         col.now = col.offset === 0 && nowMinutes >= from * 60 && nowMinutes <= to * 60 ? px(nowMinutes) : null
       }
 
-      this.state.board = { columns, hours, hourPx, height: (to - from) * hourPx }
+      this.state.board = { columns, hours, from, hourPx, height: (to - from) * hourPx }
     }
 
     eventClass(task) {
@@ -139,7 +140,100 @@
     }
 
     addAt(offset, hour) {
+      if (this.saving || Date.now() < this.ignoreClickUntil) return
       TaskView.create(this.props.space.ref, TaskView.toInput(at(offset, hour)))
+    }
+
+    dragStart(event, ref) {
+      if (this.saving) {
+        event.preventDefault()
+        return
+      }
+      const task = this.props.tasks.find((task) => task.ref === ref)
+      const rect = event.currentTarget.getBoundingClientRect()
+      this.drag = { task, grab: event.currentTarget.dataset.stack ? 0 : (event.clientY - rect.top) / this.state.board.hourPx * 60 }
+      event.dataTransfer.effectAllowed = 'move'
+      event.dataTransfer.setData('text/plain', ref)
+      event.currentTarget.classList.add('days-dragging')
+      this.dragElement = event.currentTarget
+    }
+
+    dragEnd() {
+      this.clearDrop()
+      this.dragElement?.classList.remove('days-dragging')
+      this.dragElement = null
+      this.drag = null
+      this.ignoreClickUntil = Date.now() + 250
+    }
+
+    clearDrop() {
+      this.dropElement?.classList.remove('days-drop-active')
+      this.dropElement?.querySelector('.days-drop-preview')?.remove()
+      this.dropElement = null
+    }
+
+    dropTime(event, offset, grid) {
+      const date = new Date(TaskView.day(offset) * 1000)
+      if (grid) {
+        const { from, hourPx } = this.state.board
+        const y = event.clientY - event.currentTarget.getBoundingClientRect().top
+        const mins = Math.max(0, Math.min(24 * 60 - 15, Math.round((from * 60 + y / hourPx * 60 - this.drag.grab) / 15) * 15))
+        date.setMinutes(mins)
+      } else {
+        const source = new Date(TaskView.when(this.drag.task) * 1000)
+        date.setHours(source.getHours(), source.getMinutes(), source.getSeconds())
+      }
+      return date.getTime() / 1000
+    }
+
+    dragOver(event, offset, grid = false) {
+      if (!this.drag || this.saving) return
+      event.preventDefault()
+      event.stopPropagation()
+      event.dataTransfer.dropEffect = 'move'
+      if (this.dropElement !== event.currentTarget) {
+        this.clearDrop()
+        this.dropElement = event.currentTarget
+        this.dropElement.classList.add('days-drop-active')
+      }
+      if (!grid) return
+      let preview = this.dropElement.querySelector('.days-drop-preview')
+      if (!preview) {
+        preview = document.createElement('div')
+        preview.className = 'days-drop-preview'
+        this.dropElement.append(preview)
+      }
+      const time = this.dropTime(event, offset, true)
+      const mins = minutes(time, TaskView.day(offset))
+      preview.style.top = ((mins - this.state.board.from * 60) / 60 * this.state.board.hourPx) + 'px'
+      preview.textContent = TaskView.time(time)
+    }
+
+    dragLeave(event) {
+      if (!event.currentTarget.contains(event.relatedTarget) && this.dropElement === event.currentTarget) this.clearDrop()
+    }
+
+    async drop(event, offset, grid = false, column = '') {
+      if (!this.drag || this.saving) return
+      event.preventDefault()
+      event.stopPropagation()
+      const task = this.drag.task
+      if (offset == null) {
+        this.dragEnd()
+        Dialog.center(Fez.tag('task-reschedule', { task, column }))
+        return
+      }
+      const time = this.dropTime(event, offset, grid)
+      const delta = time - TaskView.when(task)
+      this.dragEnd()
+      if (!delta) return
+      const params = TaskView.rescheduleParams(task, time)
+      this.saving = true
+      try {
+        if (await TaskView.update(task.ref, params)) TaskView.reload()
+      } finally {
+        this.saving = false
+      }
     }
 
     // toggle focuses the column key, the others shrinking to strips; on the focused column it shows
@@ -164,12 +258,34 @@
     }
 
     open(ref) {
+      if (this.saving || Date.now() < this.ignoreClickUntil) return
       TaskView.open(ref)
     }
   }
 </script>
 
 <style>
+  .days-dragging {
+    opacity: 0.4;
+  }
+
+  .days-drop-active {
+    box-shadow: inset 0 0 0 2px #818cf8;
+  }
+
+  .days-drop-preview {
+    position: absolute;
+    inset-inline: 0;
+    z-index: 30;
+    pointer-events: none;
+    border-top: 2px solid #4f46e5;
+    background: #eef2ff;
+    color: #4338ca;
+    padding: 2px 6px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
   @media (min-width: 1024px) {
     .days-stack {
       max-height: var(--grid-h);
@@ -188,13 +304,13 @@
   {#each state.board.columns as col}
     <section class={sectionClass(col)}>
       {#if collapsed(col)}
-        <button type="button" class={'days-strip flex h-10 w-full cursor-pointer items-center gap-2 bg-stone-50 px-3 text-xs font-semibold uppercase tracking-wide hover:bg-stone-100 d:h-full ' + col.tone} title={'Focus ' + col.title} onclick="fez.toggle('{col.key}')">
+        <button type="button" class={'days-strip flex h-10 w-full cursor-pointer items-center gap-2 bg-stone-50 px-3 text-xs font-semibold uppercase tracking-wide hover:bg-stone-100 d:h-full ' + col.tone} title={'Focus ' + col.title} onclick="fez.toggle('{col.key}')" ondragover="fez.dragOver(event, {col.offset})" ondragleave="fez.dragLeave(event)" ondrop="fez.drop(event, {col.offset}, false, '{col.key}')">
           {col.title}
           <span class="font-normal text-stone-400">{col.tasks.length}</span>
         </button>
       {:else}
-        <h2 class={'flex h-10 shrink-0 items-center gap-2 border-b border-stone-200 bg-stone-50 px-3 text-xs font-semibold uppercase tracking-wide ' + col.tone}>
-          <button type="button" class="flex min-w-0 cursor-pointer items-center gap-2 uppercase hover:opacity-70" title={state.focus === col.key ? 'Show all columns' : 'Focus ' + col.title} onclick="fez.toggle('{col.key}')">
+        <h2 class={'flex h-10 shrink-0 items-center gap-2 border-b border-stone-200 bg-stone-50 px-3 text-xs font-semibold uppercase tracking-wide ' + col.tone} ondragover="fez.dragOver(event, {col.offset})" ondragleave="fez.dragLeave(event)" ondrop="fez.drop(event, {col.offset}, false, '{col.key}')">
+          <button type="button" class="flex min-w-0 cursor-pointer items-center gap-2 uppercase hover:opacity-70" title={state.focus === col.key ? 'Show all columns' : 'Focus ' + col.title} onclick="fez.toggle('{col.key}')" ondragover="fez.dragOver(event, {col.offset})" ondragleave="fez.dragLeave(event)" ondrop="fez.drop(event, {col.offset}, false, '{col.key}')">
             {col.title}
             {#if col.date}
               <span class="truncate font-normal normal-case tracking-normal text-stone-400">{col.date}</span>
@@ -212,12 +328,12 @@
                 <span class="absolute right-2 mt-1 text-xs tabular-nums text-stone-400" style:top={h.top + 'px'}>{h.label}</span>
               {/each}
             </div>
-            <div class="relative min-w-0 flex-1 border-l border-stone-100">
+            <div class="relative min-w-0 flex-1 border-l border-stone-100" ondragover="fez.dragOver(event, {col.offset}, true)" ondragleave="fez.dragLeave(event)" ondrop="fez.drop(event, {col.offset}, true)">
               {#each state.board.hours as h}
                 <button type="button" class="absolute inset-x-0 block cursor-pointer border-t border-stone-100 hover:bg-stone-50" style:top={h.top + 'px'} style:height={state.board.hourPx + 'px'} title="New task at this hour" onclick="fez.addAt({col.offset}, {h.hour})"></button>
               {/each}
               {#each col.events as ev (ev.task.ref)}
-                <button type="button" class={eventClass(ev.task)} style:top={ev.top + 'px'} style:height={ev.height + 'px'} style:left={'calc(' + ev.left + '% + 2px)'} style:width={'calc(' + ev.width + '% - 4px)'} title={ev.task.name + ' ' + range(ev.task)} onclick="fez.open('{ev.task.ref}')">
+                <button type="button" draggable="true" ondragstart="fez.dragStart(event, '{ev.task.ref}')" ondragend="fez.dragEnd()" class={eventClass(ev.task)} style:top={ev.top + 'px'} style:height={ev.height + 'px'} style:left={'calc(' + ev.left + '% + 2px)'} style:width={'calc(' + ev.width + '% - 4px)'} title={ev.task.name + ' ' + range(ev.task) + ' — Drag to reschedule'} onclick="fez.open('{ev.task.ref}')">
                   <span class="block truncate font-medium">{ev.task.name}</span>
                   {#if ev.height >= 40}
                     <span class="block truncate tabular-nums opacity-70">{range(ev.task)}</span>
@@ -230,9 +346,9 @@
             </div>
           </div>
         {:else}
-          <div class={stackClass(col)}>
+          <div class={stackClass(col)} style:min-height={'120px'} ondragover="fez.dragOver(event, {col.offset})" ondragleave="fez.dragLeave(event)" ondrop="fez.drop(event, {col.offset}, false, '{col.key}')">
             {#each col.tasks as task (task.ref)}
-              <div class="shrink-0 overflow-hidden rounded-lg border border-stone-200 bg-white shadow-xs">
+              <div class="shrink-0 overflow-hidden rounded-lg border border-stone-200 bg-white shadow-xs" draggable="true" data-stack="true" ondragstart="fez.dragStart(event, '{task.ref}')" ondragend="fez.dragEnd()">
                 <part-task :task="task" :users="props.space.users" compact></part-task>
               </div>
             {:else}
