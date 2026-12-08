@@ -1,0 +1,124 @@
+package lux
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// localeApp has en as a .txt and hr as a .yaml file; GET /t shows the locale, the routed path and
+// the translations.
+func localeApp(t *testing.T) *App {
+	t.Helper()
+	dir := writeViews(t, map[string]string{
+		"auth/en.txt":  "title Sign in\nhello Hi %{name}\nonly_en English\n",
+		"auth/hr.yaml": "title: Prijava\nhello: Bok %{name}\n",
+	})
+	views := writeViews(t, map[string]string{
+		"main/t.html": `{{.Locale}}|{{.Var.path}}|{{.T "auth.title"}}|{{.T "auth.hello" "name" "<Ana>"}}|{{.LocalePath "en"}}`,
+	})
+	return newApp(t, nil, func(a *App) {
+		a.Config.Views = views
+		a.Config.Locale.Available = []string{"en", "hr"}
+		a.Config.Locale.Dir = dir
+		a.Get("/t", func(c *Ctx) error {
+			c.Var["path"] = c.R.URL.Path
+			return c.RenderIn("", "main/t")
+		})
+	})
+}
+
+// c.T translates in the request's locale and falls back to the default; the lookup rules are
+// tested in lux/locale.
+func TestT(t *testing.T) {
+	app := localeApp(t)
+	c := app.NewCtx(context.Background())
+	hr := app.NewCtx(context.Background())
+	hr.locale = "hr"
+	for _, tc := range []struct {
+		c    *Ctx
+		key  string
+		args []any
+		want string
+	}{
+		{c, "auth.title", nil, "Sign in"},
+		{hr, "auth.hello", []any{"name", "Ana"}, "Bok Ana"},
+		{hr, "auth.only_en", nil, "English"},
+		{hr, "auth.nope", nil, "[auth.nope]"},
+	} {
+		if got := tc.c.T(tc.key, tc.args...); got != tc.want {
+			t.Errorf("%s: T(%q, %v) = %q, want %q", tc.c.Locale(), tc.key, tc.args, got, tc.want)
+		}
+	}
+}
+
+// A locale file that does not parse fails the production load, so Run refuses to boot.
+func TestLoadFilesRefusesABrokenLocale(t *testing.T) {
+	dir := writeViews(t, map[string]string{"auth/en.yaml": "title: [\n"})
+	app := newApp(t, nil, func(a *App) { a.Config.Locale.Dir = dir })
+	app.Config.Env = "production"
+	if err := app.loadFiles(); err == nil || !strings.Contains(err.Error(), "auth/en.yaml") {
+		t.Errorf("loadFiles = %v, want an error naming auth/en.yaml", err)
+	}
+}
+
+// localeGet requests path with cookies and returns the body and the cookies to send next.
+func localeGet(t *testing.T, app *App, path string, cookies []*http.Cookie) (int, string, []*http.Cookie) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	for _, ck := range cookies {
+		req.AddCookie(ck)
+	}
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, req)
+	if set := rec.Result().Cookies(); len(set) > 0 {
+		cookies = set
+	}
+	return rec.Code, rec.Body.String(), cookies
+}
+
+func TestLocaleDetection(t *testing.T) {
+	app := localeApp(t)
+	var jar []*http.Cookie
+	for _, tc := range []struct {
+		path string
+		code int
+		want string
+	}{
+		{"/t", 200, "en|/t|Sign in|Hi &lt;Ana&gt;|/en/t"},
+		{"/hr/t?x=1", 200, "hr|/t|Prijava|Bok &lt;Ana&gt;|/en/t?x=1"},
+		{"/t", 200, "hr|/t|Prijava|Bok &lt;Ana&gt;|/en/t"}, // remembered in the session
+		{"/de/t", 404, ""}, // not an available locale
+		{"/hrt", 404, ""},
+		{"/en/t", 200, "en|/t|Sign in|Hi &lt;Ana&gt;|/en/t"},
+		{"/t", 200, "en|/t|Sign in|Hi &lt;Ana&gt;|/en/t"},
+	} {
+		code, body, cookies := localeGet(t, app, tc.path, jar)
+		jar = cookies
+		if code != tc.code || tc.code == 200 && body != tc.want {
+			t.Errorf("%s = %d %q, want %d %q", tc.path, code, body, tc.code, tc.want)
+		}
+	}
+	if code, body, _ := localeGet(t, app, "/hr/t", nil); code != 200 || !strings.HasPrefix(body, "hr|/t|") {
+		t.Errorf("/hr/t without a session = %d %q", code, body)
+	}
+}
+
+func TestLocaleOff(t *testing.T) {
+	app := localeApp(t)
+	app.Config.Locale.Available = nil
+	if code, _, _ := localeGet(t, app, "/hr/t", nil); code != 404 {
+		t.Errorf("/hr/t with locales off = %d, want 404", code)
+	}
+	if code, body, _ := localeGet(t, app, "/t", nil); code != 200 || body != "en|/t|Sign in|Hi &lt;Ana&gt;|/en/t" {
+		t.Errorf("/t with locales off = %d %q", code, body)
+	}
+}
+
+func TestLocaleConfig(t *testing.T) {
+	if _, err := loadTest(t, "test", baseYAML+"  locale:\n    available: [hr, de]\n"); err == nil || !strings.Contains(err.Error(), `locale.default "en" must be one of locale.available`) {
+		t.Errorf("default outside available = %v", err)
+	}
+}

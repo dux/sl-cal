@@ -15,12 +15,16 @@ const publicDir = "public"
 // dialog.
 func registerRoutes(app *lux.App) {
 	app.Before(serveAsset)
+	app.Before(authenticateLLM)
 	app.Funcs(viewFuncs(app))
 	app.Get("/{$}", home)
 	app.Get("/spaces/{ref}", spaceTasksPage)
 	app.Get("/spaces/{ref}/calendar", spaceCalendarPage)
 	app.Get("/spaces/{ref}/days", spaceDaysPage)
 	app.Get("/tasks/{ref}/dialog", taskDialogPage)
+	app.Get("/profile", profilePage)
+	app.Get("/llm", llmHelp)
+	registerLLMActions(app)
 }
 
 func serveAsset(c *lux.Ctx) error {
@@ -43,5 +47,12 @@ func home(c *lux.Ctx) error {
 // loginWall answers the sign-in page with status; AuthCog brings the browser back to this URL.
 func loginWall(c *lux.Ctx, status int) error {
 	c.Var["authcog_url"] = c.App.Config.Auth.Path + "?redirect_to=" + url.QueryEscape(c.R.URL.RequestURI())
-	return c.RenderStatus(status, "main", "main/login")
+	body, err := c.RenderString("main", "main/login")
+	if err != nil {
+		return err
+	}
+	c.W.Header().Set("Content-Type", "text/html; charset=utf-8")
+	c.W.WriteHeader(status)
+	_, err = c.W.Write([]byte(body))
+	return err
 }

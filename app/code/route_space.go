@@ -88,15 +88,15 @@ func spaceDaysPage(c *lux.Ctx) error {
 // renderSpace answers a space page: the header with tab active and the filter user (a ref, "" for
 // all), then the tab's component on the space's full export, the task shorts and extra.
 func renderSpace(c *lux.Ctx, space *Space, tab, user string, tasks []*Task, extra map[string]any) error {
-	full, err := lux.Full(c, space)
+	full, err := space.Export(c, true)
 	if err != nil {
 		return err
 	}
-	shorts, err := lux.ShortList(c, tasks)
+	shorts, err := lux.ExportList(c, tasks, false)
 	if err != nil {
 		return err
 	}
-	me, err := lux.Short(c, lux.CurrentUser[User](c))
+	me, err := lux.CurrentUser[User](c).Export(c, false)
 	if err != nil {
 		return err
 	}

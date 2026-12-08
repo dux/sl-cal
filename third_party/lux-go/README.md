@@ -1,0 +1,715 @@
+# lux-go - Go web framework: AuthCog, Postgres models, JSON API
+
+## SL Cal Firebird adapter
+
+This project-local copy is based on upstream commit `8903bc2`. SL Cal sets
+`db.driver: firebird` and supplies a nakagami/firebirdsql DSN in `DB_URL`.
+`firebird.go` adds the Bun dialect, additive table/column/index migrations and
+parameter-bound writes. Slice/map fields use JSON text BLOBs; timestamps use UTC
+with Firebird's 100-microsecond precision. `firebird_kv.go` provides persistent
+expiring keys, atomic consumption and counter transactions with conflict retries.
+PostgreSQL initialization remains available when the driver is not `firebird`.
+
+Firebird reads bypass the row/export cache, so concurrent processes see current
+database values without PostgreSQL LISTEN/NOTIFY. Stream publishing is local to
+one process; cross-process streams are not implemented for Firebird. Firebird
+migrations create missing tables, columns and scalar indexes; they do not alter
+existing column types/nullability or index JSON BLOB columns. SQL statement
+timeouts are not applied by this adapter; use `statement_timeout: 0s`.
+
+Package `lux` (`github.com/dux/lux-go/lux`) gives a Go app AuthCog sign-in, Postgres models with auto-migrate on [Bun](https://bun.uptrace.dev), per-model policies, cached exporters and a POST-only JSON API with generated CRUD and docs.
+Any client that speaks the JSON API works; lux is server only and ships no browser code.
+A complete app, shared todo lists with a Fez UI, is in `./example` (see [Example](#example)).
+
+| Path | What |
+| --- | --- |
+| `lux/` | the library (`import "github.com/dux/lux-go/lux"`) |
+| `lux/cache/` | the byte-bounded LRU cache behind every export, and `TTL` |
+| `lux/cdn/`, `lux/crypt/`, `lux/fetch/`, `lux/img/`, `lux/jwks/`, `lux/link/`, `lux/locale/`, `lux/ptr/`, `lux/random/`, `lux/text/` | app helpers (see [Helpers](#helpers)) |
+| `lux/luxtest/` | the test harness of an app (see [Testing an app](#testing-an-app)) |
+| `example/` | the todo app: Go code in `app/code`, `main.go` only calls `code.Main` |
+
+## Quick start
+
+```go
+import "github.com/dux/lux-go/lux"
+
+type AppConfig struct {
+	lux.Config `yaml:",inline"`
+}
+
+var cfg AppConfig
+
+func main() { lux.Main(boot) } // bin/app serve|migrate|seed|help
+
+func boot() (*lux.App, error) {
+	app, err := lux.New(&cfg) // reads ./config/config.yaml, connects to Postgres
+	if err != nil {
+		return nil, err
+	}
+	lux.Register[User](app, "user")
+	lux.Register[Project](app, "project")
+	lux.UseUsers[User](app, findOrCreateUser)
+	return app, nil
+}
+```
+
+`lux.New` reads the file itself.
+An app that loads its config first, to apply its own environment overrides, calls `lux.LoadConfig(&cfg, "config/config.yaml")` and then `lux.NewWithConfig(&cfg.Config)`.
+
+## Commands
+
+`lux.Main(boot, cmds...)` is an app's `main`: it runs the command named by the first argument (`help` when there is none) on the app `boot` builds, and exits 1 on an error.
+It loads `.env` first (`lux.LoadDotEnv`) and refuses to run without `LUX_ENV`, so a server whose `.env` lost it never starts in development.
+
+| Command | What |
+| --- | --- |
+| `serve` | `app.Run()`, which loads views and locales (production), migrates when `db.migrate`, runs the `OnServe` steps, serves, and shuts down gracefully on SIGINT/SIGTERM |
+| `migrate` | `app.Migrate(ctx)`: the schema, then the `OnMigrate` steps |
+| `seed` | migrates, then `app.Seed(ctx)`: the `OnSeed` steps, refused in production |
+| `help` | lists the commands, each as `bin/app <command>`; a bare `bin/app` does the same |
+
+An app adds its own as `lux.Command{Name, Summary, Run}`; `Run` gets a context that ends on SIGINT/SIGTERM and the arguments after the name.
+A name may be defined once, so an app cannot replace a built-in.
+Add the steps where the app registers its models, so a test app built the same way gets them too:
+
+```go
+app.OnMigrate(createSystemUser) // after the schema, on every migrate: idempotent rows and data fixes
+app.OnSeed(seedDemo)            // development demo data
+app.OnServe(startSyncLoop)      // after migrating, before listening; ctx ends at shutdown
+```
+
+Every lux app has one entry point, the committed script `./bin/app`, the same in development and on the server.
+The build goes to `./bin/compiled/app` (git-ignored); a release ships both, without `go.mod`.
+In a checkout it defaults to development and drops an exported `DB_URL` (another app's would override `config/config.yaml`):
+
+```sh
+#!/bin/sh
+# runs the app: go run in a checkout (development by default), the compiled binary in a release
+cd "$(dirname "$0")/.."
+if [ -f go.mod ]; then
+	unset DB_URL # one exported for another app would override config/config.yaml
+	export LUX_ENV="${LUX_ENV:-development}"
+	exec go run . "$@"
+fi
+exec ./bin/compiled/app "$@"
+```
+
+An app has no Makefile: its other tasks are scripts in `./bin` too (`bin/test`, `bin/build`, ...), each with a one-line `# description` as its second line.
+`bin/help`, the same file in every app, lists them and then the `bin/app` commands:
+
+```sh
+#!/bin/sh
+# lists the bin scripts and the app commands
+cd "$(dirname "$0")/.."
+echo "scripts:"
+for f in bin/*; do
+	[ -f "$f" ] && [ -x "$f" ] || continue
+	printf '  %-18s %s\n' "$f" "$(sed -n '2s/^# *//p' "$f")"
+done
+[ -x bin/app ] || exit 0
+echo
+exec bin/app help
+```
+
+## Config
+
+`./config/config.yaml` has a `default:` section, deep-merged with the section named by `LUX_ENV` (`development` by default, or `production`, `test`).
+Maps merge per key, other values replace, and an explicit `~` clears a key.
+Unknown keys fail with the file line and a spelling hint.
+Env `HOST` (the public base URL, e.g. a dev proxy's port), `PORT` (listens on `127.0.0.1:$PORT`), `SECRET` and `DB_URL` override the file.
+`lux.LoadDotEnv()` (call it before `LoadConfig`) sets the `KEY=value` lines of `./.env` and `./.env.local` that the environment does not set; the real environment wins over `.env.local`, which wins over `.env`.
+`lux.ReadDotEnv()` returns those values without touching the environment.
+
+| key | default |
+| --- | --- |
+| `host` | required, public base URL |
+| `secret` | required, at least 32 bytes |
+| `listen` | `127.0.0.1:3000`; the app runs behind a reverse proxy (see `c.IP()` in [Context](#context-and-server-pages)) |
+| `static` | off; a dir to serve at `GET /` |
+| `views` | `views`; the dir `c.Render` reads |
+| `exceptions_log` | `log/app.exceptions.log`; `~` = off |
+| `db.url` | required |
+| `db.migrate` | `true` |
+| `db.max_conns` | `10` |
+| `db.statement_timeout` | `30s`; `0` = none |
+| `cache.max_mb` | `50`, at least `1` |
+| `cache.ttl` | `1h` |
+| `auth.realm` | `auth.authcog.com`; a host (https) or a base URL such as `http://auth.lvh.me:3000` |
+| `auth.path` | `/authcog`; `~` = no sign-in route, for an app that is its own identity provider |
+| `auth.hosts` | hostname of `host` and its subdomains |
+| `auth.cookie` | `lux_session`, the session cookie |
+| `auth.cookie_domain` | off (the request host only); e.g. `lvh.me` shares the session with its subdomains |
+| `auth.session_ttl` | `720h` |
+| `api.docs` | `true` |
+| `locale.default` | `en` (see [Locale](#locale)) |
+| `locale.available` | none: no `/<lang>` detection |
+| `locale.dir` | `config/locales`: `<topic>/<lang>.txt` or `.yaml` |
+| `mail.from` | required with `mail.smtp.host` (see [Mail](#mail)) |
+| `mail.smtp.host` | off: mail goes to `./tmp/mail` |
+| `mail.smtp.port` | `587` |
+| `mail.smtp.user`, `mail.smtp.password` | off: no auth |
+
+## Models
+
+Models are [Bun](https://bun.uptrace.dev) models: `bun.BaseModel` names the table and `bun` tags name the columns.
+Field types are `string`, `int`, `int32`, `int64`, `float64`, `bool`, `time.Time`, `[]string` (`text[]`), `[]float64` (`double precision[]`) and `map[string]any` (`jsonb`), or a pointer to one; the two slices need `,array`.
+A model also embeds `lux.Record` (`ref`, `created_at`, `updated_at`, `creator_ref`, `updater_ref`) and implements `Export` and `Can`.
+`lux:"required,unique,index,email,readonly,immutable,min=N,max=N"` adds rules, `doc:"..."` documents the API param.
+`immutable` is set on create only: `c.Update` and the generated update fail with a field error `can't be changed` when its value differs from the stored row.
+lux owns the `Record`: `ref`, `created_at` and `creator_ref` are immutable on every model, only a system context presets `ref` or another user's `creator_ref` on create (else a 403 field error `can't be set`), and the stamps are always lux's.
+An optional `CanSet(c, column string) error` (`lux.FieldPolicy`) limits who sets a column, after `Can` allowed the write: `c.Create` asks about each column it sets, `c.Update` about each that differs from the stored row, and a refusal is a 403 field error with its message.
+Every column `CanSet` does not refuse is allowed; Record and `readonly` columns are never asked, nor a system context.
+
+```go
+func (u *User) CanSet(c *lux.Ctx, column string) error {
+	if column == "is_locked" && !isAdmin(c) {
+		return errors.New("is for administrators only")
+	}
+	return nil
+}
+```
+
+A pointer field is nullable; every other field is `NOT NULL` with a default.
+
+```go
+type Project struct {
+	bun.BaseModel `bun:"table:projects"`
+	lux.Record
+	Name     string   `bun:"name" lux:"required,max=100" doc:"project name"`
+	OwnerRef string   `bun:"owner_ref" lux:"required"`
+	Tags     []string `bun:"tags,array" lux:"index"`
+}
+```
+
+Migrate creates tables, adds missing columns and creates indexes (GIN for arrays and maps).
+It never drops columns or changes types; a column the model lacks is logged.
+A field that turned into a pointer relaxes its column with `DROP NOT NULL`, and drops the default lux gave it as a non-pointer (`''`, `0`, `false`, ...) so a nil value stores NULL; a default the app set itself stays.
+An `Indexes() []lux.Index` method adds composite indexes, named `<table>_<col1>_<col2>_key` when unique, else `_idx`, cut to the 63 bytes Postgres keeps:
+
+```go
+func (*Member) Indexes() []lux.Index {
+	return []lux.Index{{Columns: []string{"user_ref", "realm_ref"}, Unique: true}}
+}
+```
+
+A duplicate on a unique index (tag or `Indexes`) is a field error `is already taken`, on the index's last column.
+
+Queries are Bun: `c.DB()` is the database, or the transaction inside `lux.Tx`, and `app.DB()` the `*bun.DB` outside a request.
+
+```go
+var todos []*Todo
+err := c.DB().NewSelect().Model(&todos).
+	Where("list_ref = ?", ref).
+	Where("? = ANY(tags)", "urgent").
+	Order("created_at DESC").
+	Scan(c.Context())
+```
+
+Every scan is UTC, and every scanned row carries the cache token taken before its query, so exports built from plain Bun reads are cached safely.
+Connections run with `TimeZone=UTC`, so `timestamp` columns of an existing database hold UTC too.
+`lux.IsNoRows(err)` is true when a single-row scan found nothing, from Bun (`sql.ErrNoRows`) or pgx.
+lux adds `lux.Find[T](c, ref)` and `lux.FindBy[T](c, column, value)` (through the cache, with the Read policy), and `c.Create(obj)`, `c.Update(obj)`, `c.Delete(obj)` (refs, timestamps, policies, validation, hooks, cache invalidation in every process).
+`c.Create` sets `creator_ref` (unless a system context preset it) and `updater_ref` to `c.UserRef()`; `c.Update` sets `updater_ref` when `c` has a user, so a system job keeps the last one.
+`c.Update` needs a loaded object: it only writes when the row's `updated_at` still matches, else it fails with a 409 `conflict`.
+A write done with plain Bun (bulk `NewUpdate`, `NewDelete`) skips all that: call `lux.Invalidate[T](app, ref)` for each changed row, and for each object whose `lux.Cached` entry holds those rows.
+`lux.LoadOne[T](c, ref)` (through `lux.Load`, no policy: the caller checks access), `lux.FindFor[T](c, ref, action)` (the Read policy, then `action`) and the generated show, update and delete also answer 404 for a soft-deleted row: one whose model implements `lux.SoftDeleter` (`Deleted() bool`) and returns true.
+
+Each `c.Create`, `c.Update` and `c.Delete` runs in its own transaction (a savepoint inside `lux.Tx`): the policy, the stored row of an update read `FOR UPDATE`, `CanSet`, then the hooks around the statement.
+The hooks are optional model methods, the flow of lux-fw's db plugin; their `c` is bound to that transaction, so `c.Create` or `c.DB()` inside joins it, and an error rolls everything back.
+
+| Hook | Runs | lux-fw |
+| --- | --- | --- |
+| `BeforeSave(c, op)` | create and update (`op`), before validation: normalize fields, fill defaults | `before :cu` |
+| `Validate(c)` | create and update, after the tag rules | `validate` |
+| `AfterSave(c, op)` | create and update, once the row is written | `after :cu` |
+| `BeforeDelete(c)` | delete, before the row is removed: an error keeps it | `before :d` |
+| `AfterDelete(c)` | delete, once the row is removed | `after :d` |
+| `lux.Changed(m, &m.Field)` | inside the save hooks: the field monitor | `on_change :field` |
+
+```go
+func (m *Member) BeforeSave(c *lux.Ctx, op lux.Action) error { // op: lux.Create or lux.Update
+	m.Email = strings.ToLower(strings.TrimSpace(m.Email)) // normalize before the tag rules
+	return nil
+}
+
+func (m *Member) AfterSave(c *lux.Ctx, op lux.Action) error {
+	if op == lux.Create {
+		return c.Create(&EventLog{Kind: "member/create", ObjectRef: m.Ref})
+	}
+	if old, ok := lux.Changed(m, &m.RoleSid); ok { // old: the stored role_sid
+		return c.Create(&EventLog{Kind: "member/role", ObjectRef: m.Ref, Note: old + " -> " + m.RoleSid})
+	}
+	return nil
+}
+
+func (m *Member) BeforeDelete(c *lux.Ctx) error {
+	if m.RoleSid == "owner" {
+		return lux.Invalid("the owner can't be removed")
+	}
+	return nil
+}
+
+func (m *Member) AfterDelete(c *lux.Ctx) error {
+	return c.Create(&EventLog{Kind: "member/delete", ObjectRef: m.Ref})
+}
+```
+
+`lux.Changed(obj, &obj.Field)` returns the field's stored value and whether this write changes it, in `BeforeSave`, `Validate`, `CanSet` and `AfterSave`, so a hook reacts to a change without reading the row again.
+An update compares with the stored row as Postgres stores values (times to the microsecond, an empty slice or map like nil); on create every field with a value is changed and the stored value is the zero value, the rule `CanSet` follows.
+Outside a `c.Create` or `c.Update` of that object, and in the delete hooks, nothing is changed; a pointer that is not a column field of `obj` panics.
+
+`lux.Tx(c, func(c *lux.Ctx) error)` runs everything done with the inner `c` in one transaction; a nested `Tx` is a savepoint.
+Cache entries of the objects written inside drop when the outer transaction ends, committed or not.
+
+`lux.Reorder[T](c, refs, column)` writes each ref's index in `refs` to `T`'s int `column` (a drag-to-reorder list) in one transaction: every row must pass `FindFor(Update)`, so one the caller may not change refuses the whole order, and rows already in place are not written.
+
+`lux.Page[T](c, limit, cursor, func(q *bun.SelectQuery) *bun.SelectQuery)` returns one page, newest first, and the next cursor; the function adds the filters (`nil` = every row).
+
+`lux.ScanTable[T](c, page, narrow, order...)` is the numbered-page twin for paged UI tables: page `page` (1-based) of `lux.TablePageSize` (50) rows of `T`'s `Scope`, narrowed by `narrow` (the table's filters, `nil` for none) and in `order`, plus whether more follow.
+A table API answers `lux.TablePage{Rows, Page, More}`; the Scope is its access check.
+
+## Shared store
+
+`app.KV()` is a key-value store with expiry shared by every process, on the unlogged table `lux_kv` that Migrate creates: login codes, single-use nonces, throttle counters.
+`Get(ctx, key)` and `Take(ctx, key)` return `(value, ok, err)`; `Take` deletes the key in the same statement, so of concurrent callers exactly one gets it.
+`Set(ctx, key, value, ttl)` replaces the value and expiry, `Delete(ctx, key)` removes it.
+`Incr(ctx, key, ttl)` returns the new count; the ttl starts when the key is created and incrementing keeps it, so it is a fixed window.
+`IncrBy(ctx, key, n, ttl)` adds `n` the same way, for totals such as bytes per window; `n` 0 reads the total without changing it.
+`IncrUntil(ctx, key, n, ttl)` is `IncrBy` also returning when the window ends, for a "try again in" answer.
+Expired keys read as absent, and every 100th write deletes them.
+Calls never join `lux.Tx`, and a Postgres crash empties the table.
+`app.KV().Throttle(ctx, key, n, limit, window)` adds `n` to the fixed-window counter `throttle:<key>` and, once the total is over `limit`, returns the time left in the window (at least a second), else 0.
+`c.Throttle(key, n, limit, window, msg)` is the same in a request, answering `lux.Invalid(msg)` over the limit.
+
+```go
+n, err := app.KV().Incr(ctx, "pass:"+email, 15*time.Minute)
+if err != nil {
+	return err
+}
+if n > 5 {
+	return lux.Forbidden("too many attempts, try again later")
+}
+```
+
+## Policies
+
+`Can(c, action)` answers `lux.Read`, `lux.Create`, `lux.Update` and `lux.Delete`.
+`Find` checks Read, `Create` checks Create, the generated update checks Update before and after assigning params, `Delete` checks Delete.
+`CanSet(c, column)` is the per-column rule under `Can`, asked by `c.Create` and `c.Update` (see [Models](#models)).
+`Scope(c, q)` is Read for a list: the generated `<name>/list` applies it, and an app's own list queries should too, since queries with `c.DB()` and `lux.Page` check nothing: their conditions scope the list.
+`lux.AsSystem(c)` skips policies, for seeds, jobs and the sign-in callback, and `c.System()` tells such a context apart (code applying a Scope by hand keeps every row for it); `app.NewCtx(ctx)` gives a context outside a request.
+
+## Exports
+
+`Export(c, full) (any, error)` returns the object as plain Go data that lux encodes as JSON: the small export (lists, nesting) when `full` is false, the full one (show, create, update) when true.
+Exports are built on every call; `lux.ExportList(c, items, full)` exports a slice.
+
+`lux.Load[User](c, refs)` returns the objects with those refs, keyed by ref, through the row cache: cached rows are reused and the misses load in one query.
+It checks no policy, so use it for objects the caller already sees through the object that nests them (a list's owner and members).
+
+`lux.Cached(c, obj, func(ctx) (V, error))` caches what an export wants cached, keyed by `obj`, as JSON.
+The entry drops when `obj` is updated or deleted, and when a model whose `Invalidates() []lux.Key` names `obj` is created, updated or deleted (`lux.KeyOf[List](t.ListRef)`): a todo drops its list's entry, both lists' when it moves.
+Writes send `pg_notify('lux_cache', ...)`; every running process drops those entries from its in-memory cache.
+A value built from an object read before a concurrent write is returned but never cached, so the cache cannot go back to old data; inside `lux.Tx` nothing is cached.
+
+## API
+
+Every model gets `<name>/show`, `create`, `update` and `delete`, all for logged-in users.
+A model with a `Scope(c, q *bun.SelectQuery) *bun.SelectQuery` method also gets `<name>/list` (`limit`, `cursor`), restricted to the rows the scope selects.
+`lux.Register[User](app, "user", lux.Only("show", "update"))` keeps only the named actions.
+The generated `create` and `update` take every column but the Record and `readonly` ones, and save through `c.Create` and `c.Update`, so `immutable` and `CanSet` apply: a column the caller may not set fails with a 403 field error.
+The generated `update` takes an optional `updated_at`: the version the client edited, compared to the second and refused with `conflict` when the object changed since.
+In `update`, `null` on a pointer field clears it (`"due_at": null`); everywhere else `null` counts as absent.
+Custom actions take a params struct; its field types are the model's (`[]float64` is `number[]`), and a `json.RawMessage` field takes any JSON value (a list of objects) for the action to decode:
+
+```go
+lux.API(app, lux.Spec{Name: "project/mine", Summary: "My projects."}, func(c *lux.Ctx, p struct{}) (any, error) {
+	var projects []*Project
+	err := c.DB().NewSelect().Model(&projects).Where("owner_ref = ?", c.UserRef()).Scan(c.Context())
+	if err != nil {
+		return nil, err
+	}
+	return lux.ExportList(c, projects, false), nil
+})
+```
+
+Calls are `POST /api/<group>/<action>` with `Content-Type: application/json` and one JSON object as the body; a call without params may send an empty body without a Content-Type.
+Answers are `{"ok":true,"data":...}` or `{"ok":false,"error":{"code","message","fields"}}`.
+`GET /api` is the guide (HTML in a browser, `?format=md` for markdown) and `GET /api/openapi.json` the OpenAPI 3.1 document.
+
+`app.APIBefore(func(c *lux.Ctx, name string, p lux.APIParams) error)` runs before every action, custom and generated, once its params passed the action's checks: `name` is `group/action` and `p` the body by param name (`p.String("project_ref")` reads a string param).
+An error refuses the call, so a rule about a param many actions share (may this user use the project it names?) lives in one place and the actions only narrow by it.
+
+```go
+app.APIBefore(func(c *lux.Ctx, name string, p lux.APIParams) error {
+	if ref := p.String("project_ref"); ref != "" && !memberOf(c, ref) {
+		return lux.Forbidden("not your project")
+	}
+	return nil
+})
+```
+
+Pages read through the same actions: the built-in `{{api $ "group/action" "key" value ...}}` runs an action for the page's user and returns its result as Go data, so a template reads the Go fields (`.Name`), not the JSON keys.
+The params are key, value pairs and go through every check of `POST /api/group/action`: the login (unless `Public`), the param types, unknown and required params, and the `APIBefore` hooks.
+A refusal fails the page with its status (401, 403, 404, 400), and an unknown action or odd pairs fail it with a 500.
+The same call (name and params, in any order) again in one request returns the first result without running the action.
+The route then only picks the view, and a client that needs the data live calls the same action.
+
+```haml
+- with api $ "project/show" "ref" (.Param "ref")
+  %h1= .Name
+```
+
+## Auth
+
+`GET /authcog` (`auth.path`) sends the browser to AuthCog and finishes the sign-in when it comes back; `redirect_to` picks the page to land on.
+`lux.RealmURL(cfg.Auth.Realm, path, query)` is path on that AuthCog (a bare host is https, a base URL keeps its scheme and port).
+The pending sign-ins live in the session, so a sign-in finishes only in the browser that started it.
+The `fromProfile` func given to `UseUsers` finds or creates the user, `c.Login(user)` puts it in the session, and `lux.CurrentUser[User](c)` returns it on later requests.
+The user model needs ``SessionVersion int `bun:"session_version" lux:"readonly"` ``: the session carries it, and `c.LogoutAll()` bumps it to log the user out on every device.
+`c.Logout()` clears the whole session, as does a request whose user is gone or was logged out everywhere.
+`c.SetUser(user)` makes user the request's user without touching the session, for requests that authenticate themselves (an API key checked in `app.Before`).
+A request with an `Authorization: Bearer` header is never logged in from the session cookie: it is a guest until the app checks its token and calls `c.SetUser`. `c.Bearer()` is that header's trimmed token (`ok` false without one).
+`c.SessionUserRef()` is the ref the cookie is logged in as, so an app can tell such a request's user from the cookie's (e.g. before trusting session data).
+The session user is loaded through the cache, so a logged-in request normally runs no user query; updating or deleting the user drops that entry in every process.
+`auth/me`, `auth/logout` and `auth/logout_all` are built in; an app action of the same name, registered with `lux.API`, replaces the built-in one (e.g. a `logout_all` with the app's own rule).
+Outside production, requests from localhost (`c.IP()`) may send `Authorization: Bearer <email or ref>`, or open any page with `?uref=<email or ref>`, to act as that user; `c.Impersonated()` is true for such a Bearer request, so the app does not check its token again.
+A Bearer value that names no user is left to the app, as in production (an API key it checks itself).
+
+## Sessions and CSRF
+
+`c.Session()` is a JSON map sealed with AES-256-GCM (key from `secret` through HKDF-SHA256) into the one `auth.cookie` cookie, which also holds the login and the CSRF token: `Get(key, &out)`, `GetString(key)`, `Set(key, v)`, `Delete(key)`, `Clear()`.
+A tampered, foreign or expired cookie reads as an empty session; of several cookies with the name, the first that unseals is used.
+A changed session goes out as `Set-Cookie` right before the response starts, or when the handler ends without writing; set it before writing the body.
+The cookie is `Path=/`, `HttpOnly`, `SameSite=Lax`, `Secure` over https, `Max-Age` `auth.session_ttl` (renewed on every change), and `Domain=auth.cookie_domain` when the request host is that domain or one of its subdomains.
+Any other host (e.g. a custom domain pointed at the app) gets a host-only cookie, since a browser drops a cookie whose `Domain` does not match.
+With `auth.cookie_domain`, every write on a host under it also deletes a host-only cookie of the same name (left from before it was set), so it cannot shadow the session or survive a logout.
+The cookie holds about 4 KB, so keep the session small.
+On a context from `app.NewCtx` the session lives in memory only.
+
+`c.CSRF()` is the session's token (32 random bytes, base64url), made on first use and rotated by `c.Login`.
+A request other than GET, HEAD and OPTIONS that carries the session cookie and no `Authorization: Bearer` header must send it as the `X-CSRF-Token` header or a `_csrf` form field, else it fails with 403 `csrf`.
+The field is read only from urlencoded and multipart bodies (so a JSON body stays unread) of at most 32 MiB; send the header with bigger uploads.
+Bearer requests need no token because the cookie never logs them in; any other `Authorization` header (such as Basic, which browsers add on their own) does not skip the check.
+Pages put it in `<meta name="csrf-token" content="{{.CSRF}}">` for scripts, forms in `<input type="hidden" name="_csrf" value="{{.CSRF}}">`.
+`app.CSRFExempt("/saml/acs/")` turns the check off for paths with that prefix, for endpoints other sites post to.
+
+## Streams
+
+Server-sent events push messages from the server to open pages: `GET /_lux_/stream`, registered by lux like `/api/`.
+A browser holds one stream, scoped to its session, and the client takes no parameters: the server decides what the stream carries, so a channel name is the audience.
+
+```go
+app.SessionChannels(func(c *lux.Ctx) []string {
+	if c.UserRef() == "" {
+		return nil // a guest gets 403, which EventSource treats as final
+	}
+	return []string{"user:" + c.UserRef()}
+})
+
+app.Publish(ctx, "user:"+ref, map[string]any{"topic": "inbox", "count": 3})
+```
+
+`app.SessionChannels(fn)` runs for every connection after the `Before` hooks, so `c.UserRef()`, `c.Session()` and `c.Var` are there; register it before `Run`.
+Nil or empty answers 403, and without the call the endpoint answers 501; names that are not valid channels are dropped.
+`app.Publish(ctx, channel, data)` takes anything JSON encodes, from a request, a goroutine or a job, and every open stream on that channel in every process on the database receives it.
+Delivery goes through `pg_notify('lux_stream', ...)` and the process's `Listen` (which `Run` starts, one LISTEN connection shared with the cache invalidation), so a process that never calls `Listen` publishes but does not receive.
+Publish runs outside any `lux.Tx`: call it after the commit it announces.
+`app.CloseChannel(ctx, channel)` ends every open stream on that channel in every process; EventSource reconnects and `SessionChannels` decides again, so call it after a logout or a revoked role.
+`app.StreamSubscribers(channel)` counts this process's open streams on a channel.
+
+A channel name is `<prefix>:<id>[:<more>]`: parts of ASCII `[a-zA-Z0-9_.-]`, at most 128 characters in all; `lux.ValidChannel(name)` checks it, and `Publish` returns an error for anything else.
+The NOTIFY payload limit applies: the encoded message may not exceed `lux.MaxStreamPayload` (7900 bytes), else `Publish` returns an error, so send a pointer and let the client fetch the detail.
+Nothing is replayed: a stream receives what is published while it is open, delivery is at most once, and a page refetches its state when the stream reopens or reports `resync`.
+
+Every frame is one `data:` line holding `{"channel": ..., "data": ...}` on the default message event; the client routes on `channel`, and on `data.topic` when the payload is an object.
+`{"resync": true}` says messages may have been lost: this connection's buffer (256 messages) overflowed and was dropped, or the LISTEN connection was lost and came back.
+The handshake sends a random `retry:` of 1 to 5 seconds, so tabs do not all reconnect at once after a deploy, and `: ping` goes out every 30 seconds so proxies keep the connection open.
+The stream lifts the server's read deadline and gives each write 30 seconds, so a reader that stopped reading ends its own stream.
+On shutdown `Run` ends every open stream before `Shutdown`, so they do not hold it until its timeout.
+
+## Routes
+
+`app.Get`, `app.Post` and `app.Handle` take Go `ServeMux` patterns and a `func(c *lux.Ctx) error`; `app.Match("GET POST", "/", h)` registers one handler for several methods, and every other method answers 405 with an `Allow` header.
+Returning a `*lux.Error` (`lux.NotFound`, `lux.Forbidden`, ...) answers with its status and message.
+`c.Subdomain()` is the request host in front of the `host` hostname (`acme` on `acme.lvh.me:3000`, `""` on the root host or a host outside it); route by host with groups instead of ServeMux host patterns, since a host pattern beats lux's own `/authcog` and `/api/` routes on that host.
+
+An app serving several sites from one process gives each a route group, a `ServeMux` of its own for the hosts it claims:
+
+```go
+promo := app.Group("promo").Subdomain("", "www") // "" = the host itself, never an outside host
+promo.Get("/{$}", home)
+dash := app.Group("dash").Subdomain("app").Before(requireLogin)
+dash.Get("/projects/{ref}", project)
+tenant := app.Group("tenant").Subdomain("*").Default().Before(loadTenant)
+tenant.Handle("/", tenantPage)
+```
+
+A group registers its routes like the app does: `Get`, `Post`, `Match` and `Handle`.
+`Subdomain("*")` claims any other subdomain at any depth, `Default()` every host no group claims (custom domains, unclaimed subdomains); an exact name beats `*`, which beats `Default`, and a host claimed twice panics at registration.
+lux matches the group once per request, before the `app.Before` hooks, so they can read its name from `c.Group()` (`""` when no group claims the host); a context lux did not serve, such as a test's with `R` set, matches its host on the call.
+A request then goes to the app routes when one matches (`app.Handle`, lux's `/api/` and auth paths), else to its group: the group's `Before` hooks run first (a hook that answers ends routing), then its route, or its 404 or 405, so a path registered on one site never answers on another.
+App routes never run group hooks, so a tenant lookup in `Before` stays off `/api/` and the other app-wide paths.
+Groups and `static` exclude each other: its `/` catch-all would hide every group.
+
+`GET /healthcheck` answers `ok` before the session, the user and `app.Before`, and is not logged.
+The server allows 10s for the request headers, 30s for the whole request with its body, 60s from the headers to the end of the answer and keeps idle connections 120s; a handler that needs longer, such as a slow upload, extends its own deadlines with `rc := http.NewResponseController(c.W)`, `rc.SetReadDeadline(...)` and `rc.SetWriteDeadline(...)`.
+`c.JSON(status, v)` writes `lux.MarshalJSON(v)`, the API envelope's encoding: `json.Marshal` without HTML escaping (`<`, `>` and `&` stay as they are).
+`c.OK(data)` answers 200 with the API's success envelope `{"ok":true,"data":...}`, for a plain route that speaks the API's format (a multipart upload, a webhook); its errors already get the failure envelope under `/api/`.
+
+## Errors
+
+Route errors, `app.Before` errors, panics (routes and API actions alike) and unknown pages all go through one handler:
+
+| | development | production |
+| --- | --- | --- |
+| `*lux.Error` (4xx) | its status and message | same |
+| any other error or panic | 500 with the real message | 500 `internal error` |
+
+* `/api/` answers with the JSON envelope; a 500 adds `error.id`.
+* Browsers (`Accept: text/html`) get an HTML page.
+  In development a 500 page shows the message, where it broke (the source lines around the panicking app frame, or the failing template file), the stack, the request with `Cookie` and `Authorization` masked, and `c.Var`.
+  Production shows a slim page with the error id.
+* Everything else gets plain text, e.g. `internal error (error id 46ee6bca)`.
+* If the handler already started writing, the answer is left as is.
+
+Every 500 is logged with `slog` and appended to `exceptions_log` as one JSON line in the [dboss](https://github.com/dux/dboss) exceptions format (`uid`, `dump`, `message`, `user`, `ip`, `method`, `url`, `headers`, `description`, `tags`, `ts`).
+The error id is the first 8 characters of `uid`, the fingerprint dboss groups by: a panic's first app frame and panic type, or a returned error's route and message with numbers and quoted values masked.
+`url` and `Referer` have credential-like query params masked (names containing `pass`, `token`, `secret`, `key`, `auth`, `sso`, `otp`, `card`, `cvv`, `code`, `state` or `callback`), and only a fixed set of headers is kept.
+`app.SecretParams("user", ...)` masks more param names (exact, case-insensitive).
+
+## Context and server pages
+
+Every handler, action, policy and validator gets the request as `c *lux.Ctx`.
+`c.Var` is a per-request `map[string]any` shared by every copy of `c` (`AsSystem`, `AsUser`, `Tx`); lux sets `current_user` (nil for guests) and the app fills the rest.
+`app.Before(func(c *lux.Ctx) error)` runs before every request, static files included, once the user is known; an error answers the request, and so does a hook that writes the response itself (`c.Redirect`, a static file): routing is skipped.
+
+```go
+app.Before(func(c *lux.Ctx) error {
+	c.Var["app_name"] = "Todos"
+	return nil
+})
+
+app.Get("/about", func(c *lux.Ctx) error {
+	c.Var["title"] = "About"
+	return c.Render("main/about") // views/main/about.haml inside views/layouts/main.html
+})
+```
+
+`c.IP()` and `c.Country()` trust the proxy in front: lux expects a reverse proxy such as dboss on loopback. Both are `""` outside a request (`app.NewCtx`).
+When the TCP peer is loopback, `X-Real-IP` is the client, unless that address is in Cloudflare's published ranges (built in), then `CF-Connecting-IP` is, and `CF-IPCountry` gives `c.Country()` (upper-case ISO code, `""` for unknown and Tor).
+Any other peer is the client itself and its headers are ignored; `c.Country()` is then `""`.
+The exceptions log records `c.IP()`.
+
+`c.Render("<layout>/<path>")` answers 200 with `views/<layout>/<path>.{html,haml,md}` inside the layout `views/layouts/<layout>.{html,haml}`.
+`c.RenderIn(layout, name)` renders any view `<dir>/<name>` inside `views/layouts/<layout>`, or alone when `layout` is `""` (dialogs, XHR fragments).
+`c.RenderString(layout, name)` returns the HTML instead of answering, for mail bodies; it also works on `app.NewCtx(ctx)`.
+Names have no extension; two files for one name (`about.html` and `about.md`) are an error.
+Templates are `html/template` with `c` as their data; the layout also gets the rendered page as `{{.Content}}`.
+`{{partial "shared/card" .Var.item}}` renders `views/shared/card.{html,haml,md}` with that data, and partials may call partials.
+`app.Funcs(template.FuncMap{...})`, called before `Run`, adds funcs to every page, layout and partial.
+A func that needs the request takes the page data as its first arg (`{{myFunc $}}`): `lux.PageCtx(data, "myFunc")` is its `*lux.Ctx` in a page and a layout alike, else an error naming the func.
+The built-in `api` func reads data through an API action (see API).
+
+```html
+<title>{{.Var.title}} - {{.Var.app_name}}</title>
+{{with .Var.current_user}}{{.Name}} {{.Email}}{{else}}<a href="/authcog">Sign in</a>{{end}}
+<main>{{.Content}}</main>
+```
+
+For [Fez](https://github.com/dux/fez) pjax, `c.RenderPage(layout, name)` answers the bare view to an XHR that is not a pjax navigation (dialogs, partial reloads) and to `?layout=false`, else the view in `layout`.
+`c.Redirect(url)` answers 302, except to an XHR (`X-Requested-With: XMLHttpRequest`) going to another origin: that gets 409 with the `Location`, since the XHR would follow a 302 into the other origin's CORS refusal, while fez pjax navigates the browser to the `Location` of a non-200 (a sign-in link clicked inside a pjax page).
+Every layout around the `.pjax#main` container calls the built-in `{{pjaxLayout $ "main"}}` in its head: the meta tag tells fez which layout is mounted and the `X-Pjax-Layout` header which one a response carries, so a navigation into another layout loads as a full page.
+
+`c.CSPNonce()` is the request's Content-Security-Policy nonce: random, made on first use and the same for the whole request (kept in `c.Var["csp_nonce"]`, so copies of `c` share it).
+The app puts it in its policy header as `script-src 'nonce-<value>'`, and every inline script carries it: `<script nonce="{{cspNonce $}}">` in a page, layout or partial given `$`, and the HAML `:javascript` filter adds it by itself.
+A policy without `'unsafe-inline'` then runs only the scripts the server rendered for this response.
+Fez pjax keeps that on navigation: it runs a response's inline scripts only when they carry the nonce of the response's own policy header, as new `<script>` elements with the page's nonce (`import 'fez/csp'` with the fez bundler plugin also keeps component templates free of eval).
+
+`.md` pages run the template first, then markdown (GFM, safe mode: raw HTML is dropped, so use `.haml` or `.html` for pages that need it).
+`.haml` is a small subset compiled to `html/template` source:
+
+```haml
+%h1= .Var.title
+%a.button#back{href: "/l/{{.Ref}}", hidden: false} Back
+%input(type="checkbox" checked)
+%ui-icon.hover:text-red{size: 14,
+  title: 'it\'s "here"'} gear
+- with .Var.current_user
+  %p= .Email
+- else
+  %p Not signed in. <a href="/authcog">Sign in</a>
+:javascript
+  window.ref = {{.Var.ref}};
+-# a comment, nested lines too
+\- a line starting with a dash
+```
+
+Supported: `!!!`, `%tag.class#id` (`:` allowed, for variants such as `.hover:underline`), `.class` or `#id` alone for a `div`, `{ruby: "attrs", 'quoted-key': 'single', size: 14, flag: true}` or `(html="attrs" single='x' flag)` (both may continue on the next lines until they close), `%tag= expr`, `= expr`, `- if`/`- else if`/`- else`/`- with`/`- range` (with `{{end}}` added by indentation), `- $name := expr` (a template variable until the end of the block it is in), `-#`, `\` and the filters `:javascript` (`<script nonce="{{cspNonce $}}">`), `:css` (`<style>`), `:plain` and `:preserve` (the indented lines as is, newlines kept); any other line is template text.
+Ruby code, `#{}` interpolation, `&=`/`!=`, `|` multiline, whitespace markers, nested `data: {}` hashes and other filters are not.
+Output has no whitespace between lines; a line after text (not a tag) gets one space, so two text lines stay two words.
+
+Development re-reads views on every render.
+Production parses every view under `views` once, when `Run` starts (a view that fails to parse stops the boot), and never reads the dir again, so files replaced under a running process are not mixed in; code outside `Run` (a job, a CLI command) loads them on its first render.
+Rendering goes into a buffer first, so a template error is a clean 500, never half a page.
+
+## Locale
+
+```yaml
+locale:
+  default: en          # default
+  available: [en, hr]  # empty (default) = no detection
+  dir: config/locales  # default
+```
+
+Translations are grouped by topic, one folder per topic and one file per language: `<dir>/<topic>/<lang>.txt` or `<dir>/<topic>/<lang>.yaml`.
+The extension picks the format, and topics (even languages of one topic) may mix them; lux-fw's locale plugin reads the same files:
+
+```
+config/locales/
+  auth/en.txt   auth/hr.txt
+  main/en.yaml  main/hr.yaml
+  admin/en.txt  admin/hr.yaml
+```
+
+`.txt` is the lux-fw format, one `key value` per line: the key runs to the first space or tab, the rest of the line is the value (a key alone has the value `""`); blank lines and lines starting with `#` are skipped:
+
+```
+# realm sign-in
+continue_to Continue to %{name}
+profile.title Profile
+```
+
+`.yaml` is a map of keys; nested maps are flattened to dotted keys, so `main.profile.title` is read from:
+
+```yaml
+# comments are fine
+profile:
+  title: Profile
+greet: "%{name} is here"  # quoted: starts with %
+terms: |
+  Several lines,
+  newlines kept.
+```
+
+Values are the text as written (`1.0` stays `1.0`, `yes` stays `yes`), an empty value or `null` is `""`.
+Quote a value that starts with `%`, `{`, `[`, `*`, `&`, `!`, `@` or a backtick, or contains `: ` or ` #`.
+A list, a merge key (`<<`), a key defined twice (`a: {b: x}` next to `a.b: y`) or a file that does not parse is an error with its file and line, and so is a topic with both `<lang>.txt` and `<lang>.yaml`, or a `.txt` key ending in `:` (the old `key: value` form).
+
+`c.T("auth.continue_to", "name", realm.Name)` looks up `continue_to` in the `auth` file of the request's locale, then in the default locale's file (`.txt` and `.yaml` fall back to each other), then takes a `"fallback", "text"` pair, else returns `[auth.continue_to]`; the other pairs fill `%{name}`.
+Templates call `{{.T "auth.title"}}`.
+Development re-reads a file when it changes and logs a broken one, whose keys then show the `[key]` marker; production reads them all once, with the views, and a broken file stops `Run`.
+
+Code without an `App` (a CLI, another Go app) uses the package directly: `locale.New(dir, "en", reload)` is the catalog, `cat.T("hr", "auth.title", args...)` the same lookup, `cat.Load()` reads and checks every file once (without reload, `T` calls it first).
+`cat.Keys("auth", "hr")` is the sorted keys of `auth/hr` alone, without the default language's, for a test that every language ships the same keys.
+
+A leading `/<lang>` path segment for an available locale is stripped before routing (`/hr/profile` runs the `/profile` route) and remembered in the session key `locale`; without it the session's locale applies, else the default.
+`c.Locale()` is the code, `c.LocalePath("hr")` the current path and query under `/hr` for a language switcher.
+A job with no request picks the language itself: `lux.WithLocale(c, "hr")` is a copy of `c` that translates and renders in `hr` (a mail in the reader's language).
+
+## Mail
+
+```yaml
+mail:
+  from: AuthCog <bot@authcog.com>
+  smtp: {host: smtp.example.com, port: 587, user: bot, password: secret}
+```
+
+`app.SendMail(ctx, lux.Message{To, Subject, HTML})` sends one HTML mail and waits: over SMTP with STARTTLS when the server offers it and PLAIN auth when `user` is set (never in clear text, except to localhost).
+`app.Mail(ctx, msg)` builds it (a bad address is returned) and sends in the background, at most 4 at a time, else inline; background errors go to `slog` and `app.Close()` waits for running sends.
+Without `mail.smtp.host` (development) each message is written to `./tmp/mail/<time>-<subject>.html`, the envelope in a comment on top.
+`Message.Inline` carries files in the mail for the HTML to show as `src="cid:<CID>"` (`lux.Inline{CID: "logo", Type: "image/png", Data: png}`): a reader that blocks remote images still shows them, and the development file has them as `data:` URLs.
+Bodies come from `c.RenderString("mailer", "mailer/login")`; links in them need absolute URLs.
+
+## Helpers
+
+Subpackages for what most apps need next to the framework; none of them needs an `App`.
+
+| Package | What |
+| --- | --- |
+| `lux/random` | `String(n, alphabet)` (`random.Alnum` is `[A-Za-z0-9]`), `Hex(n)`, `URLSafe(n)`, from `crypto/rand` |
+| `lux/crypt` | `DeriveKey(secret, purpose)` (HKDF-SHA256, 64 bytes), `Sign`/`Verify` (Lux::Utils::Crypt tokens: HS512 JWT over `{"data", "exp"}`, signed, not encrypted), `Seal`/`Unseal` (AES-256-GCM under a 32-byte key, `v1:` prefix), `HMACSHA1`, `SHA256Hex(s)`, `SHA1Hex(s)` (hex digests) |
+| `lux/fetch` | `Get(ctx, url, maxBytes)` for user-supplied URLs: http(s) only, public addresses only (checked at dial time, redirects too; IPv6 prefixes that embed or translate IPv4, i.e. IPv4-compatible, SIIT, NAT64, 6to4 and Teredo, are refused), 3 redirects, 15s; `PublicAddr(ip)`; `NewClient(allow)` is that client dialing only IPs `allow` accepts, `Do(client, req, maxBytes)` sends any request on it (scheme checked, `UserAgent` unless set, a body over `maxBytes` is an error, any status); apps set `fetch.UserAgent` |
+| `lux/img` | `Sniff(data)` (PNG, JPEG, GIF, WebP, BMP or AVIF, else `""`), `Ext(kind)`, `ToAVIF` through ImageMagick when `magick` is installed |
+| `lux/cdn` | `Store{R2, Dir, Dev, Prefix, Resizer}`: `Put` stores an image under `<dev/>hash/<prefix>/<sha1>.<ext>` on Cloudflare R2, or under `<Dir>/uploads` without R2 keys; `PutObject` stores any file (not only images) under a key you name, same destinations; `PutURL` downloads through `fetch.Get` first; `Own`, `Local` and `Displayable` check URLs users post; `Sized(u, width)` is a sized URL where the store or a known image host (Unsplash, Pexels, imgix, Twitter, Flickr, dicebear) can size it, else `""`, and `Resized(u, width)` falls back to the image proxy `Resizer` (`<Resizer>/w<width>?<url>`) so a foreign host never sees the viewer, or to `u` without one |
+| `lux/asset` | for a public dir with a front-end build: `URL(dir, name, dev)` is `/assets/<hashed>` from `<dir>/manifest.json` (read once in production, again on change in development), else `/assets/<name>?v=<mtime>`; `Hashed` the manifest entry, `Tag` the `<script>` or stylesheet `<link>`, `FaviconTags(dir, dev)` the favicon links versioned by the svg's hash; `Serve(w, r, dir)` answers a GET or HEAD for a regular file under `dir` and reports whether it did, for an app that serves its public dir from `app.Before` ahead of its routes: `/assets/<name>.<8 hex>.<ext>` is cached for a year as immutable, any other file drops the `Cache-Control` set before the call |
+| `lux/cache` | `NewTTL[V](ttl)`: a small map of decoded values that expire, next to the byte-bounded `Cache` |
+| `lux/ptr` | `Val(p)`, `NonZero(v)` (nil for the zero value, so a blank field writes NULL), `Unix(t)` for nullable columns; `new(v)` covers the rest |
+| `lux/text` | `Lower`, `FirstNonEmpty`, `Cut` (at most n characters), `Truncate` (and `...`), `Int` (the leading integer, Ruby's `to_i`), `SplitList` (entries split on commas and whitespace, no blanks or duplicates), `NormalizeEmail` (lowercased, no whitespace), `PlainEmail` (one bare ASCII address, no display name, comment or quoting) |
+| `lux/link` | hosts: `BareHost` (no port, lowercased), `InDomains(host, domains)` (one of them or a subdomain), `SplitHost` (subdomain, registrable domain), `HostPort(host, port)`, `Port(url)`; `SafePath(v)` (a same-site path to redirect to, else `""`); `EscapeForm` (Rack's `escape`, space `+`), `EscapeURIComponent` (space `%20`); `WithQuery(base, pairs...)` (the non-blank `[2]string` pairs appended form-escaped); `FirstValues(url.Values)` |
+| `lux/locale` | `New(dir, def, reload)`: the `<topic>/<lang>.txt` or `.yaml` translations behind `c.T`, with `T(lang, key, args...)`, `Load()` and `Keys(topic, lang)` (see [Locale](#locale)) |
+| `lux/jwks` | `Set` (a JWKS document) and its `Signing()` keys by key id, `Key.PublicKey()` (RSA, EC P-256/384/521, a point off the curve refused) |
+
+An app keeps its R2 keys in its own config as ``R2 cdn.R2 `yaml:"r2"` `` and builds the `cdn.Store` value from it where it uploads.
+
+## Testing an app
+
+`lux/luxtest` is the harness lux's own tests run on; it does not import `lux`.
+
+`luxtest.Pool(t, url)` is a pool config for the database at `url`, bound to a fresh schema that is dropped when the test ends, so tests run in parallel on one database.
+Build the app on it with `lux.NewWithPoolConfig(cfg, pool)`, then `app.Migrate(ctx)`, which runs its `OnMigrate` steps too.
+
+`luxtest.NewBrowser(t, srv)` is an HTTP client with a cookie jar on an `httptest.Server` serving `app.Handler()`.
+It reaches that server whatever host a URL names (`http://auth.lvh.me:3000/x`), so host routing and cookie domains work as in a browser, and it does not follow redirects.
+`Get(url)`, `Post(url, form)` (adds the `_csrf` field), `API(host, name, body)` (JSON, adds `X-CSRF-Token`) and `Do(req)` answer a `Response{Status, Body, Header, Location}`; `Header` is sent with every request.
+The token comes from `luxtest.CSRFPath`, a route the app registers in its tests:
+
+```go
+app.Get(luxtest.CSRFPath, func(c *lux.Ctx) error { return c.Text(200, c.CSRF()) })
+```
+
+## Example
+
+```sh
+bin/example
+```
+
+It creates the `lux_go_example` database on your local Postgres unless it exists, then starts the app (`go run . serve` in `./example`; set `PORT` to move it off 3000).
+In development the app migrates and seeds on start (`OnServe`): the dev user with a "Getting started" list and a "Groceries" list shared with Ana Friend (`ana@example.com`), once.
+Open http://lvh.me:3000 and sign in with AuthCog (`auth.authcog.com` accepts `lvh.me` with no setup), or use "Continue as Dev User".
+In development the header has a Debug toggle: every user, list and todo then gets a `{ }` button that shows its small and full export and the cache stats.
+
+The UI is [Fez](https://github.com/dux/fez) components loaded from GitHub Pages (`https://dux.github.io/fez/dist/fez.min.js`), no build step: `public/index.html` loads `public/app.css` (theme), `public/app.js` (API and time helpers) and `public/fez/*.fez` (`todo-app`, `todo-lists`, `todo-list`, `todo-form`, `list-form`, `app-dialog`, `debug-drawer`, `app-toast`).
+`index.html` and the server pages' layout (`views/layouts/main.html`) both wrap their content in `<div id="main" class="pjax">` and load the same `app.css`, Fez and `app.js`, so links between them swap that container through `Fez.pjax` instead of reloading.
+A swap keeps the first page's `<head>`, which is why the heads must match; links that leave the app (`/api`, AuthCog sign-in, dev login) carry `class="direct"` to load normally.
+The layout has the CSRF meta tag, but the static `index.html` cannot, so `app.js` sends the meta tag's token and `todo-app` replaces it with the one `app/info` returns; `app/info` is exempt from the check (it changes nothing, and other sites cannot read its answer).
+`app-dialog` is a generic modal: `await Dialog.open(name, props, { title })` mounts any component inside it, which ends it with `Dialog.close(value)` or `Dialog.fail(error)`; Escape and the backdrop resolve `null`.
+Clicking a todo opens `todo-form` in it (title, due date, done, delete); clicking the list name opens `list-form` (rename, and delete for the owner).
+Exports send times as Unix seconds; the UI converts them with `fromUnix` and sends `updated_at` back as RFC 3339, which the generated `update` compares to the second.
+Check the components with `fez compile 'example/public/fez/*.fez'`.
+
+Where each feature is used:
+
+| Feature | In the example |
+| --- | --- |
+| App config keys | `AppConfig.Todo.MaxPerList` (`todo.max_per_list`), production overrides in `config/config.yaml` |
+| Bun models, tags, nullable fields | `User`, `List`, `Todo`; `due_at *time.Time`, `member_refs []string` (`bun:",array"`) with a GIN index |
+| Bun queries | `List.Scope` (`? = ANY(member_refs)`), `Todo.Validate` (`Count`), `list/clear_done`, `list/delete`, the text export, the seed (`Exists`) |
+| Policies, `Authorize` | `Can` on each model; `Todo.Can` defers to the list |
+| `Validator` | `Todo.Validate` caps todos per list |
+| `Only`, `Scope` | `user` keeps show/update; `list/list` from `List.Scope` |
+| AuthCog, `UseUsers`, `CurrentUser` | `signIn` creates or refreshes the user; `app/info`, `/l/{ref}` |
+| `LogoutAll`, `Logout` | "Log out everywhere"; `POST /logout` |
+| `Session`, `CSRF`, `CSRFExempt` | the layout's `csrf-token` meta tag, `app/info` (exempt) hands out the token, `api()` sends `X-CSRF-Token`, the logout form a `_csrf` field |
+| `Tx` | `list/clear_done`, `list/delete`, the seed |
+| Bulk Bun update, `Invalidate`, `ExportList` | `list/check_all` (`NewUpdate` ... `Returning("ref")`) |
+| `Export`, `Load` | list owner and members, todo creator (`people`), `debug/export` |
+| `Cached`, `Invalidator`, `KeyOf` | `List.Export` caches its todo rows; `Todo.Invalidates` drops them |
+| Conflicts | the UI sends `updated_at` on every toggle, todo edit and rename |
+| Nullable update | `todo-form` sends `due_at: null` to remove a due date |
+| Routes, `Param`, `Text`, `JSON`, `Redirect` | `/l/{ref}`, `/lists/{ref}/text`, `/debug/cache`, `/logout` |
+| `c.Var`, `app.Before`, `c.Render` | `/about` (`views/main/about.haml` in `views/layouts/main.html`), `app/info` reads `app_name` |
+| `AsSystem`, `AsUser`, `NewCtx` | `seed` |
+| `Main`, `OnSeed`, `OnServe` | `main` and `boot`; `seed` is the `seed` command and runs on every start in development |
+| Static files, docs | `public/` (Fez UI); `/api` (off in production) |
+
+## Development
+
+```sh
+bin/help     # the scripts
+bin/test     # createdb lux_go_test if missing, go vet, go test (args go to go test)
+bin/example  # the example app
+```
+
+Tests run against local Postgres (`LUX_TEST_DB`, default `postgres:///lux_go_test?host=/tmp`), each in its own schema.

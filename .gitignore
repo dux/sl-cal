@@ -1,6 +1,11 @@
 # go
 /bin/compiled/
+/app.exe
+/sl-cal
+/sl-cal.exe
 *.test
+*.test.exe
+coverage.out
 
 # node / assets
 /node_modules
@@ -13,6 +18,28 @@
 /.dboss
 *.log
 .env*
+!.env.example
+/data/
+# Firebird databases, backups and lock files, including copies outside data/.
+*.fdb
+*.gdb
+*.fbk
+*.gbk
+*.fdb.*
+*.gdb.*
+*.lck
+
+# Private keys and local credentials.
+*.key
+*.pem
+*.p12
+*.pfx
 
 # os
 .DS_Store
+Thumbs.db
+Desktop.ini
+/.vs/
+/.idea/
+*.suo
+*.user

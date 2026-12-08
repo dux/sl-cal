@@ -9,17 +9,19 @@ import (
 	"github.com/dux/lux-go/lux"
 )
 
-// seedTaskCount is how many tasks the seed keeps in the dev space.
+// seedTaskCount is how many tasks the seed keeps in each demo owner's space.
 const seedTaskCount = 100
 
-// seedUsers sign in on every seed and share the first one's space. The first has no name: their
-// first AuthCog sign-in fills it in.
+// seedUsers sign in on every seed and share each demo owner's space.
 var seedUsers = []lux.Profile{
 	{Email: "rejotl@gmail.com"},
 	{Email: "ana@example.com", Name: "Ana Friend"},
 	{Email: "ivan@example.com", Name: "Ivan"},
 	{Email: "luka@example.com", Name: "Luka"},
+	{Email: "slobodanloncarevic@gmail.com", Name: "Slobodan Loncarevic"},
 }
+
+var seedSpaceOwners = []string{"rejotl@gmail.com", "slobodanloncarevic@gmail.com"}
 
 // seedSpread is where the seed's tasks fall: count, first and last day as offsets from today;
 // dated false is the tasks without a date. The counts add up to seedTaskCount.
@@ -50,9 +52,8 @@ var seedNames = []string{
 
 var seedTags = []string{"work", "home", "finance", "family", "health"}
 
-// seed is the OnSeed step (bin/app seed, refused in production): the seedUsers, sharing the first
-// one's space, so AuthCog or `?uref=rejotl@gmail.com` signs in to it, and the space topped up to
-// seedTaskCount tasks around today. Once the space has that many it adds none.
+// seed gives each demo owner 100 tasks in their own default space. Existing tasks
+// stay intact, and rerunning only tops a space up when it has fewer than 100.
 func seed(ctx context.Context, app *lux.App) error {
 	sys := lux.AsSystem(app.NewCtx(ctx))
 	users := make([]*User, len(seedUsers))
@@ -63,15 +64,28 @@ func seed(ctx context.Context, app *lux.App) error {
 		}
 		users[i] = u
 	}
-	space, err := defaultSpace(sys, users[0].Ref)
-	if err != nil {
-		return err
-	}
-	have, err := sys.DB().NewSelect().Model((*Task)(nil)).Where("space_ref = ?", space.Ref).Count(ctx)
-	if err != nil {
-		return err
-	}
 	return lux.Tx(sys, func(c *lux.Ctx) error {
+		for _, user := range users {
+			if slices.Contains(seedSpaceOwners, user.Email) {
+				if err := seedSpace(c, user, users); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
+func seedSpace(c *lux.Ctx, owner *User, users []*User) error {
+	space, err := defaultSpace(c, owner.Ref)
+	if err != nil {
+		return err
+	}
+	have, err := c.DB().NewSelect().Model((*Task)(nil)).Where("space_ref = ?", space.Ref).Count(c.Context())
+	if err != nil {
+		return err
+	}
+	return lux.Tx(c, func(c *lux.Ctx) error {
 		joined := len(space.UserRefs)
 		for _, u := range users {
 			if !slices.Contains(space.UserRefs, u.Ref) {

@@ -72,6 +72,13 @@ func (t *Task) json() taskJSON {
 
 func (t *Task) Short(*lux.Ctx) (any, error) { return t.json(), nil }
 
+func (t *Task) Export(c *lux.Ctx, full bool) (any, error) {
+	if full {
+		return t.Full(c)
+	}
+	return t.Short(c)
+}
+
 func (t *Task) Full(*lux.Ctx) (any, error) {
 	subTasks := json.RawMessage("[]")
 	if t.SubTasksData != nil {
@@ -143,17 +150,35 @@ func (t *Task) Validate(c *lux.Ctx) error {
 func spaceTasks(c *lux.Ctx, space *Space, user string, between ...time.Time) ([]*Task, error) {
 	tasks := []*Task{}
 	q := c.DB().NewSelect().Model(&tasks).Where("space_ref = ?", space.Ref)
-	if user != "" {
+	if user != "" && !c.App.IsFirebird() {
 		q = q.Where("? = ANY(user_refs)", user)
 	}
 	if len(between) == 2 {
 		q = q.Where("COALESCE(start_at, end_at) < ?", between[1]).Where("COALESCE(end_at, start_at) >= ?", between[0])
 	}
-	return tasks, q.OrderExpr("created_at").Scan(c.Context())
+	if err := q.OrderExpr("created_at").Scan(c.Context()); err != nil {
+		return nil, err
+	}
+	if c.App.IsFirebird() && user != "" {
+		tasks = slices.DeleteFunc(tasks, func(t *Task) bool { return !slices.Contains(t.UserRefs, user) })
+	}
+	return tasks, nil
 }
 
 // spaceTags are the tags the space's tasks use, sorted: the task dialog suggests them.
 func spaceTags(c *lux.Ctx, space *Space) ([]string, error) {
+	if c.App.IsFirebird() {
+		tasks, err := spaceTasks(c, space, "")
+		if err != nil {
+			return nil, err
+		}
+		tags := []string{}
+		for _, task := range tasks {
+			tags = append(tags, task.Tags...)
+		}
+		slices.Sort(tags)
+		return slices.Compact(tags), nil
+	}
 	tags := []string{}
 	err := c.DB().NewSelect().TableExpr("tasks").ColumnExpr("DISTINCT unnest(tags) AS tag").
 		Where("space_ref = ?", space.Ref).OrderExpr("tag").Scan(c.Context(), &tags)

@@ -2,10 +2,13 @@ package code
 
 import (
 	"context"
+	"database/sql"
 	"io"
 	"log/slog"
 	"net/http/httptest"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -25,9 +28,19 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	// the test section is self-contained: no env secret or database
-	for _, key := range []string{"SECRET", "DB_URL"} {
-		os.Unsetenv(key)
+	os.Unsetenv("SECRET")
+	dsn := os.Getenv("FIREBIRD_TEST_DSN")
+	if dsn == "" {
+		env, err := lux.ReadDotEnv()
+		if err != nil {
+			panic(err)
+		}
+		dsn = env["DB_URL"]
 	}
+	if dsn == "" {
+		dsn = "not-configured"
+	}
+	os.Setenv("DB_URL", dsn)
 	os.Setenv("LUX_ENV", "test")
 	cfg, err := LoadConfig()
 	if err != nil {
@@ -47,10 +60,58 @@ type testApp struct {
 
 func newTestApp(t *testing.T) *testApp {
 	t.Helper()
-	app, err := NewWithPool(testCfg, luxtest.Pool(t, testCfg.DB.URL))
+	if testCfg.DB.URL == "not-configured" {
+		t.Skip("set FIREBIRD_TEST_DSN or DB_URL in .env.local to test against Firebird")
+	}
+	u, err := url.Parse("firebird://" + strings.TrimPrefix(testCfg.DB.URL, "firebird://"))
+	if err != nil {
+		t.Fatal("invalid Firebird test DSN")
+	}
+	if u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1" && u.Hostname() != "::1" {
+		t.Fatal("tests create disposable databases on a local Firebird server only")
+	}
+	if err := os.MkdirAll("data", 0755); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp("data", "test-")
 	if err != nil {
 		t.Fatal(err)
 	}
+	dbPath, err := filepath.Abs(filepath.Join(dir, "test.fdb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// This fresh directory guarantees the creation driver cannot overwrite an existing DB.
+	u.Path = "/" + filepath.ToSlash(dbPath)
+	opts := u.Query()
+	opts.Set("charset", "UTF8")
+	opts.Set("timezone", "UTC")
+	u.RawQuery = opts.Encode()
+	creator, err := sql.Open("firebirdsql_createdb", u.String())
+	if err != nil {
+		t.Fatal("open Firebird database creator")
+	}
+	creator.SetMaxOpenConns(1)
+	err = creator.PingContext(t.Context())
+	creator.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Remove(dbPath); err != nil {
+			t.Error(err)
+		}
+		if err := os.Remove(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	cfg := *testCfg
+	cfg.DB.URL = u.String()
+	app, err := New(&cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
 	app.Get(luxtest.CSRFPath, func(c *lux.Ctx) error { return c.Text(200, c.CSRF()) })
 	if err := app.Migrate(context.Background()); err != nil {
 		t.Fatal(err)
@@ -58,7 +119,6 @@ func newTestApp(t *testing.T) *testApp {
 	ta := &testApp{App: app, t: t, srv: httptest.NewServer(app.Handler())}
 	t.Cleanup(func() {
 		ta.srv.Close()
-		app.Close()
 	})
 	return ta
 }

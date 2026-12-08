@@ -6,6 +6,7 @@ import 'fez'
 import './js/request.js'
 import './js/postwind.js'
 import './js/api.js'
+import './fez/user-profile.fez'
 import * as TaskView from './js/task_view.js'
 
 import './fez/sys-toast.fez'

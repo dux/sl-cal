@@ -35,6 +35,13 @@ func (s *Space) json() spaceJSON {
 
 func (s *Space) Short(*lux.Ctx) (any, error) { return s.json(), nil }
 
+func (s *Space) Export(c *lux.Ctx, full bool) (any, error) {
+	if full {
+		return s.Full(c)
+	}
+	return s.Short(c)
+}
+
 func (s *Space) Full(c *lux.Ctx) (any, error) {
 	users, err := lux.Load[User](c, s.UserRefs)
 	if err != nil {

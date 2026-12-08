@@ -7,8 +7,8 @@
       "devDependencies": {
         "@rollup/plugin-node-resolve": "^15.3.0",
         "@rollup/plugin-terser": "^0.4.4",
-        "fez": "link:/Users/dux/dev/libs/fez",
-        "postwind": "file:/Users/dux/dev/libs/postwind",
+        "fez": "link:../libs/fez",
+        "postwind": "file:../libs/postwind",
         "rollup": "^4.59.0",
         "rollup-plugin-livereload": "^2.0.0",
       },
@@ -107,7 +107,7 @@
 
     "estree-walker": ["estree-walker@2.0.2", "", {}, "sha512-Rfkk/Mp/DL7JVje3u18FxFujQlTNR2q6QfMSMB7AvCBx91NGj/ba3kCfza0f6dVDbw7YlRf/nDrn7pQrCCyQ/w=="],
 
-    "fez": ["@dinoreic/fez@link:../../libs/fez", { "bin": { "fez": "bin/fez" } }],
+    "fez": ["@dinoreic/fez@link:../libs/fez", { "bin": { "fez": "bin/fez" } }],
 
     "fill-range": ["fill-range@7.1.1", "", { "dependencies": { "to-regex-range": "^5.0.1" } }, "sha512-YsGpe3WHLK8ZYi4tWDg2Jy3ebRz2rXowDxnld4bkQB00cc/1Zw9AWnC0i9ztDJitivtQvaI9KaLyKrc+hBW0yg=="],
 
@@ -147,7 +147,7 @@
 
     "playwright-core": ["playwright-core@1.58.1", "", { "bin": { "playwright-core": "cli.js" } }, "sha512-bcWzOaTxcW+VOOGBCQgnaKToLJ65d6AqfLVKEWvexyS3AS6rbXl+xdpYRMGSRBClPvyj44njOWoxjNdL/H9UNg=="],
 
-    "postwind": ["postwind@file:../../libs/postwind", { "devDependencies": { "playwright": "1.58.1" } }],
+    "postwind": ["postwind@file:../libs/postwind", { "devDependencies": { "playwright": "1.58.1" } }],
 
     "randombytes": ["randombytes@2.1.0", "", { "dependencies": { "safe-buffer": "^5.1.0" } }, "sha512-vYl3iOX+4CKUWuxGi9Ukhie6fsqXqS9FE2Zaic4tNFD2N2QQaXOMFbuKK4QmDHC0JO6B1Zp41J0LpT0oR68amQ=="],
 

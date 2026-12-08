@@ -3,20 +3,21 @@
 
 default:
   views: app/views
+  db:
+    driver: firebird
+    statement_timeout: 0s
 
 development:
   host: http://lvh.me:3000
   # development only, never a production value
   secret: dev-secret-sl-cal-not-for-production-use-0123456789
   db:
-    url: postgres:///sl_cal?host=/tmp
+    url: ""
 
 test:
   host: http://lvh.me:3000
   secret: test-secret-sl-cal-not-for-production-use-0123456789
   exceptions_log: ~
-  jobs:
-    log: ~
   db:
-    url: postgres:///sl_cal_test?host=/tmp
+    url: ""
     migrate: false

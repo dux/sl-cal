@@ -1,9 +1,8 @@
 #!/bin/sh
-# creates sl_cal_test if missing, then go vet and go test (args go to go test, default ./...)
+# runs vet and tests against disposable local Firebird databases (see .env.local)
 set -e
 cd "$(dirname "$0")/.."
 unset DB_URL # one exported for another app would override config/config.yaml
-createdb sl_cal_test 2>/dev/null || true
 go vet ./...
 [ $# -eq 0 ] && set -- ./...
 exec go test "$@"

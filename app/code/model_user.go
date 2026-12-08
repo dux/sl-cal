@@ -32,6 +32,8 @@ func (u *User) Short(*lux.Ctx) (any, error) { return u.json(), nil }
 
 func (u *User) Full(*lux.Ctx) (any, error) { return u.json(), nil }
 
+func (u *User) Export(c *lux.Ctx, full bool) (any, error) { return u.json(), nil }
+
 // Can: a user reads themselves; sign-in writes users, nobody else. Spaces show their users
 // through lux.Load.
 func (u *User) Can(c *lux.Ctx, a lux.Action) error {

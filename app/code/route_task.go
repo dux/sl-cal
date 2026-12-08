@@ -20,11 +20,11 @@ func taskDialogPage(c *lux.Ctx) error {
 	if err != nil {
 		return err
 	}
-	taskFull, err := lux.Full(c, task)
+	taskFull, err := task.Export(c, true)
 	if err != nil {
 		return err
 	}
-	spaceFull, err := lux.Full(c, space)
+	spaceFull, err := space.Export(c, true)
 	if err != nil {
 		return err
 	}

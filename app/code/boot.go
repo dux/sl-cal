@@ -3,22 +3,11 @@ package code
 
 import (
 	"github.com/dux/lux-go/lux"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // New builds the app on cfg.
 func New(cfg *AppConfig) (*lux.App, error) {
 	app, err := lux.NewWithConfig(&cfg.Config)
-	if err != nil {
-		return nil, err
-	}
-	setup(app)
-	return app, nil
-}
-
-// NewWithPool is New on a ready pool config (tests bind it to their own schema).
-func NewWithPool(cfg *AppConfig, poolCfg *pgxpool.Config) (*lux.App, error) {
-	app, err := lux.NewWithPoolConfig(&cfg.Config, poolCfg)
 	if err != nil {
 		return nil, err
 	}
