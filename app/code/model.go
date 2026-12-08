@@ -4,7 +4,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/dux/lux-go/lux"
+	"github.com/dux/sl-cal/lux"
 )
 
 // isNotFound is true for lux's 404, a ref or column value that names no row.

@@ -1,0 +1,14 @@
+#!/bin/sh
+# go test against Firebird 3 in docker (the client's version), its databases in the container (args go to go test, default ./...)
+set -e
+cd "$(dirname "$0")/.."
+name=sl-cal-test-firebird3
+docker rm -f $name >/dev/null 2>&1 || true
+# Firebird 3 has no arm64 image; docker runs the amd64 one under emulation
+docker run -d --rm --name $name --platform linux/amd64 -p 3053:3050 --tmpfs /var/lib/firebird/data \
+	-e FIREBIRD_ROOT_PASSWORD=masterkey firebirdsql/firebird:3 >/dev/null
+trap 'docker rm -f $name >/dev/null' EXIT
+until docker logs $name 2>&1 | grep -q "Starting Firebird"; do sleep 1; done
+[ $# -eq 0 ] && set -- ./...
+# -count=1: a cached result may come from another server
+TEST_DB_URL=firebird://SYSDBA:masterkey@localhost:3053/var/lib/firebird/data/sl_cal_test.fdb go test -count=1 "$@"

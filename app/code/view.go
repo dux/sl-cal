@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"html/template"
 
-	"github.com/dux/lux-go/lux"
-	"github.com/dux/lux-go/lux/asset"
+	"github.com/dux/sl-cal/lux"
+	"github.com/dux/sl-cal/lux/asset"
 )
 
 // viewFuncs are the template funcs of every view:

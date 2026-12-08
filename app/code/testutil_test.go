@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dux/lux-go/lux"
-	"github.com/dux/lux-go/lux/luxtest"
+	"github.com/dux/sl-cal/lux"
+	"github.com/dux/sl-cal/lux/luxtest"
 )
 
 // site is the test config's host; test browsers reach the test server whatever the URL says.
@@ -24,9 +24,12 @@ func TestMain(m *testing.M) {
 	if err := os.Chdir("../.."); err != nil {
 		panic(err)
 	}
-	// the test section is self-contained: no env secret or database
+	// the test section is self-contained: no env secret or database, but TEST_DB_URL (bin/test-firebird3)
 	for _, key := range []string{"SECRET", "DB_URL"} {
 		os.Unsetenv(key)
+	}
+	if url := os.Getenv("TEST_DB_URL"); url != "" {
+		os.Setenv("DB_URL", url)
 	}
 	os.Setenv("LUX_ENV", "test")
 	cfg, err := LoadConfig()
@@ -38,7 +41,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// testApp is the full app on its own schema, migrated, with a test server.
+// testApp is the full app on its own database, migrated, with a test server.
 type testApp struct {
 	*lux.App
 	t   *testing.T
@@ -47,7 +50,9 @@ type testApp struct {
 
 func newTestApp(t *testing.T) *testApp {
 	t.Helper()
-	app, err := NewWithPool(testCfg, luxtest.Pool(t, testCfg.DB.URL))
+	cfg := *testCfg
+	cfg.DB.URL = luxtest.DB(t, testCfg.DB.URL)
+	app, err := New(&cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

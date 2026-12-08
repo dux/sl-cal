@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dux/lux-go/lux"
+	"github.com/dux/sl-cal/lux"
 )
 
 // seedTaskCount is how many tasks the seed keeps in the dev space.
@@ -67,7 +67,7 @@ func seed(ctx context.Context, app *lux.App) error {
 	if err != nil {
 		return err
 	}
-	have, err := sys.DB().NewSelect().Model((*Task)(nil)).Where("space_ref = ?", space.Ref).Count(ctx)
+	have, err := lux.Select[Task](sys).Where("space_ref = ?", space.Ref).Count()
 	if err != nil {
 		return err
 	}

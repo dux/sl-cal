@@ -8,18 +8,15 @@ development:
   host: http://lvh.me:3000
   # development only, never a production value
   secret: dev-secret-sl-cal-not-for-production-use-0123456789
+  # a file on this machine's Firebird server, made on first run; DB_URL in .env overrides
   db:
-    url: postgres:///sl_cal?host=/tmp
-  # Firebird 3 from bin/firebird (dboss runs it), its database files in ./data
-  firebird:
-    url: sl_cal:sl_cal@localhost:3050/var/lib/firebird/data/sl_cal.fdb?timezone=UTC
+    url: data/sl_cal.fdb
 
 test:
   host: http://lvh.me:3000
   secret: test-secret-sl-cal-not-for-production-use-0123456789
   exceptions_log: ~
-  jobs:
-    log: ~
+  # each test creates its own database next to this file (luxtest.DB); TEST_DB_URL overrides
   db:
-    url: postgres:///sl_cal_test?host=/tmp
+    url: data/test/sl_cal_test.fdb
     migrate: false

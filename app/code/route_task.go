@@ -3,7 +3,7 @@ package code
 import (
 	"net/http"
 
-	"github.com/dux/lux-go/lux"
+	"github.com/dux/sl-cal/lux"
 )
 
 // taskDialogPage is the task in its dialog: the <task-dialog> on the task's full export, its

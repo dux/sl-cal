@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dux/lux-go/lux"
+	"github.com/dux/sl-cal/lux"
 )
 
 // filterUser is the user a space page shows the tasks of: ?u=, a user ref of the space; "" for

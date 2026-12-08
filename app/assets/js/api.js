@@ -1,4 +1,4 @@
-// Api(name, params) posts JSON to the lux-go API, /api/<name>, and resolves with the answer's data.
+// Api(name, params) posts JSON to the lux API, /api/<name>, and resolves with the answer's data.
 // A failure toasts its message and rejects with the answer's error ({code, message, fields}).
 //   const task = await Api('task/update', { ref, name })
 

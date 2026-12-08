@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dux/lux-go/lux"
-	"github.com/dux/lux-go/lux/ptr"
+	"github.com/dux/sl-cal/lux"
+	"github.com/dux/sl-cal/lux/ptr"
 )
 
 // Only the users of a space read and write its tasks.

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dux/lux-go/lux"
+	"github.com/dux/sl-cal/lux"
 )
 
 // The seed fills the first seed user's space with 100 tasks spread over the days around today,

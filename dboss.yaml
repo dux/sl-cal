@@ -1,5 +1,4 @@
-# `dboss s` in this folder runs the dev stack: the app, the Firebird 3 server and the rollup
-# watch of app/assets.
+# `dboss s` in this folder runs the dev stack: the app and the rollup watch of app/assets.
 
 procfile:
   web:
@@ -12,6 +11,3 @@ procfile:
 
   # dev only: rollup watch; a release ships the built public/assets
   js_dev: ./bin/dev-assets.sh
-
-  # dev only: Firebird 3 in docker, its database files in ./data
-  firebird_dev: exec ./bin/firebird

@@ -3,26 +3,25 @@
 Shared task calendar.
 Users sign in with [AuthCog](https://authcog.com), share spaces, and see a space's tasks as a list, a calendar or a day-by-day view.
 
-* Backend: Go on [lux-go](https://github.com/dux/lux-go) with PostgreSQL ([pgx](https://github.com/jackc/pgx), [bun](https://github.com/uptrace/bun)) and HAML views in `./app/views`.
-* Second database: Firebird 3 through bun and [bun-firebird](https://github.com/dux/bun-firebird) (a regular Go module, `go mod download` fetches it), next to PostgreSQL, which keeps the app's own data.
+* Backend: Go on `./lux`, a copy of the in-house [lux-go](https://github.com/dux/lux-go) framework trimmed to what this app uses and rewritten for [Firebird](https://firebirdsql.org) on plain `database/sql` with the [firebirdsql](https://github.com/nakagami/firebirdsql) driver; HAML views in `./app/views`.
+* Database: Firebird only. The client runs Firebird 3; development runs Firebird 5 natively, with the database in `./data`.
 * Frontend: [Fez](https://github.com/dux/fez) components in `./app/assets/fez`, styled with [PostWind](https://github.com/dux/postwind), bundled by [Rollup](https://rollupjs.org) into `./public/assets/app.js`.
 * Dev runner: [dboss](https://github.com/dux/dboss) (optional).
 
 ## Requirements
 
 * [Go](https://go.dev/dl/) 1.26+
-* [PostgreSQL](https://www.postgresql.org/download/) with `createdb` on the `PATH`, listening on the `/tmp` socket
+* [Firebird 5](https://www.firebirdsql.org/en/firebird-5-0) server, the macOS package (`Firebird-5.0.4.1812-0-macos-arm64.pkg` on Apple Silicon); its installer sets `SYSDBA`'s password to `masterkey` and starts the server on port 3050
 * [Bun](https://bun.sh)
-* [Docker](https://www.docker.com) (or [OrbStack](https://orbstack.dev)) for the development Firebird 3 server
-* [dboss](https://github.com/dux/dboss) (optional, runs the app, Firebird and the asset watch together)
+* [Docker](https://www.docker.com) (or [OrbStack](https://orbstack.dev)), only for `bin/test-firebird3`
+* [dboss](https://github.com/dux/dboss) (optional, runs the app and the asset watch together)
 
 ## Linked libraries
 
-Three in-house libraries are used from local checkouts, not from a registry:
+Two in-house frontend libraries are used from local checkouts, not from a registry:
 
 | Library | Repo | Linked from |
 |---|---|---|
-| lux-go | [github.com/dux/lux-go](https://github.com/dux/lux-go) | `./go.mod` `replace` -> `../../libs/lux-go` |
 | fez | [github.com/dux/fez](https://github.com/dux/fez) | `./package.json` `link:/Users/dux/dev/libs/fez` |
 | postwind | [github.com/dux/postwind](https://github.com/dux/postwind) | `./package.json` `file:/Users/dux/dev/libs/postwind` |
 
@@ -31,21 +30,19 @@ The expected layout is:
 ```
 ~/dev/
   libs/
-    lux-go/
     fez/
     postwind/
   web/
     sl-cal/
 ```
 
-If your libs live elsewhere, update the `replace` line in `./go.mod` and the two paths in `./package.json`.
+If your libs live elsewhere, update the two paths in `./package.json`.
 
 ## Install
 
 ```sh
 # 1. libraries
 mkdir -p ~/dev/libs ~/dev/web
-git clone git@github.com:dux/lux-go.git   ~/dev/libs/lux-go
 git clone git@github.com:dux/postwind.git ~/dev/libs/postwind
 git clone git@github.com:dux/fez.git      ~/dev/libs/fez
 (cd ~/dev/libs/fez && bun install && bun run build)   # fez does not commit its dist/
@@ -57,20 +54,21 @@ go mod download
 bun install
 bun run build        # app/assets -> public/assets/app.js (minified)
 
-# 3. databases
-createdb sl_cal
-bin/firebird         # Firebird 3 in docker, creates ./data/sl_cal.fdb on first start; leave it running
+# 3. database: bin/app creates ./data/sl_cal.fdb on the local Firebird server on first run
 bin/app seed         # migrates, then seeds dev users, a shared space and 100 tasks
 ```
 
-## Run
+## Run on Mac (development)
+
+Firebird 5 runs as a system service and starts at boot.
+Check it with `nc -z localhost 3050 && echo up`, restart it with `sudo launchctl kickstart -k system/org.firebird.gds`.
 
 ```sh
-bin/firebird         # Firebird 3 on localhost:3050, database files in ./data
+bin/app seed         # first run: creates data/sl_cal.fdb, migrates, adds the demo data
 bin/app serve        # http://lvh.me:3000
 ```
 
-In development the app connects to Firebird on boot and refuses to start when it isn't running.
+The app connects to Firebird on boot and refuses to start when the server isn't running.
 
 For frontend work, run the Rollup watch (with livereload) next to it:
 
@@ -87,15 +85,55 @@ dboss s
 In development, a request from localhost can sign in as any user with `?uref=<email>`, e.g. `http://lvh.me:3000/?uref=ana@example.com`.
 The "Sign in with AuthCog" button uses the hosted AuthCog realm (`auth.authcog.com`).
 
+## Run on Windows (the client, Firebird 3)
+
+The client's Firebird 3 runs as a Windows service that starts at boot; its `SYSDBA` password is the one chosen in its installer.
+
+1. Build on the Mac:
+
+   ```sh
+   bun run build                                       # public/assets
+   GOOS=windows GOARCH=amd64 go build -o sl-cal.exe .
+   ```
+
+2. Copy `sl-cal.exe`, `config\`, `app\views\` and `public\` to one folder on the client, e.g. `C:\SlCal\`: the app reads its views and assets from the disk next to it.
+3. Create the empty database once, with Firebird's `isql`:
+
+   ```sql
+   CREATE DATABASE 'C:\SlCal\data\sl_cal.fdb' USER 'SYSDBA' PASSWORD '<password>' DEFAULT CHARACTER SET UTF8;
+   ```
+
+4. Write `C:\SlCal\.env`:
+
+   ```
+   LUX_ENV=production
+   HOST=http://<pc-name>:3000
+   SECRET=<random string, at least 32 characters>
+   DB_URL=firebird://SYSDBA:<password>@localhost:3050/C:/SlCal/data/sl_cal.fdb
+   ```
+
+5. Start it from `C:\SlCal`:
+
+   ```
+   sl-cal.exe migrate
+   sl-cal.exe serve
+   ```
+
+6. To keep it running, register `sl-cal.exe serve` as a Windows service (e.g. with [NSSM](https://nssm.cc)) or as a Task Scheduler task at startup, with `C:\SlCal` as its working folder.
+
+On Windows, `DB_URL` must be the full `firebird://` URL with a `C:/...` path: a plain file path, and creating a missing database on first run, work on Mac and Linux only.
+The app listens on `127.0.0.1:3000` (or `127.0.0.1:PORT`), so other computers can't reach it; to serve the client's network, add a `production` section to `./config/config.yaml` with `listen: 0.0.0.0:3000`.
+Sign-in goes through AuthCog, so `HOST` must be the address users open, registered with AuthCog; `?uref=` sign-in is development only.
+
 ## Commands
 
 ```sh
 bin/help             # lists the bin scripts and the app commands
-bin/firebird         # runs the development Firebird 3 server in docker, files in ./data
+bin/test-firebird3   # go test against Firebird 3 in docker, the client's version: run it before a release
 bin/app serve        # serves until SIGINT or SIGTERM
 bin/app migrate      # migrates the schema
 bin/app seed         # migrates, then seeds development data (refused in production)
-bin/test             # creates sl_cal_test if missing, then go vet and go test
+bin/test             # go vet and go test on the local server; each test gets its own database in ./data/test
 bun run build        # one-shot production asset build
 bun run dev          # asset watch with livereload
 ```
@@ -111,11 +149,37 @@ These env vars override the file, and can also be set in `.env` or `.env.local`:
 * `HOST` - public base URL, used for AuthCog redirects
 * `PORT` - listen port
 * `SECRET` - session and signing secret, at least 32 bytes (required in every env)
-* `DB_URL` - PostgreSQL URL, e.g. `postgres:///sl_cal?host=/tmp`; `bin/app` and `bin/test` drop an exported `DB_URL`, so set it in `.env` instead
+* `DB_URL` - Firebird URL, `firebird://user:password@host:3050/path/on/the/server/db.fdb`, or a file path for a database on this machine's server; `bin/app` and `bin/test` drop an exported `DB_URL`, so set it in `.env` instead
 
-`firebird.url` is the Firebird database, a [firebirdsql](https://github.com/nakagami/firebirdsql) DSN (`user:password@host:port/path/to/db.fdb`).
-Only the `development` section sets it, to the `bin/firebird` server; with it unset (test, production) Firebird stays off.
-Keep `?timezone=UTC` on it: Firebird `TIMESTAMP` columns have no time zone and the app writes UTC.
-The development database lives in `./data`, which git ignores; delete `./data` to start over.
+Development defaults to `data/sl_cal.fdb`, tests to `data/test/`.
+A `db.url` that is a file path means that file on this machine's Firebird server, connected as `SYSDBA` with the installer's password `masterkey`; the app creates the file on first run.
+The server runs as root, so the files in `./data` belong to root; `./data` is ignored by git, delete it to start over.
+
+Firebird 5 writes a newer file format than Firebird 3 reads, so never copy a `.fdb` between this machine and the client's server: move data with `gbak` backup and restore, or let the app's migrations build the database there.
+The app's SQL is Firebird 3 SQL; `bin/test-firebird3` checks that nothing newer slipped in.
+
+The app keeps its row and export caches in memory, so run one app process per database.
 
 A production setup needs a `production` section (or the env vars above) with its own `host`, `secret` and `db.url`, plus the built `./public/assets`.
+
+## Models and SQL
+
+A model embeds `lux.Record` with its table and names its columns with `db` tags:
+
+```go
+type Task struct {
+	lux.Record `table:"tasks"`
+	Name string   `db:"name" lux:"required,max=255"`
+	Tags []string `db:"tags"` // slices and maps are stored as JSON
+}
+```
+
+`bin/app migrate` creates the tables, columns and indexes.
+A string with `lux:"max=N"` (N up to 1000) is a `VARCHAR(N)`, a ref (`ref`, `*_ref`) a `VARCHAR(64)`, one with `lux:"unique"` or `lux:"index"` and no max a `VARCHAR(255)`, any other a `BLOB SUB_TYPE TEXT`, which Firebird can't index or sort.
+The save hooks `BeforeSave`, `Validate`, `AfterSave`, `BeforeDelete` and `AfterDelete` run inside the write's transaction, with `lux.Changed` telling what changed.
+
+Queries of your own go through `lux.Select` (rows of a model) or `c.DB()` (any SQL), with `?` parameters and unquoted column names:
+
+```go
+tasks, err := lux.Select[Task](c).Where("space_ref = ?", ref).OrderBy("created_at").All()
+```

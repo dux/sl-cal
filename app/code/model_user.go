@@ -1,19 +1,17 @@
 package code
 
 import (
-	"github.com/dux/lux-go/lux"
-	"github.com/uptrace/bun"
+	"github.com/dux/sl-cal/lux"
 )
 
 // User is someone who signed in with AuthCog.
 type User struct {
-	bun.BaseModel `bun:"table:users"`
-	lux.Record
+	lux.Record `table:"users"`
 
-	Name           string `bun:"name" lux:"max=100" doc:"display name"`
-	Email          string `bun:"email" lux:"required,email,unique,readonly"`
-	Avatar         string `bun:"avatar" doc:"avatar image URL"`
-	SessionVersion int    `bun:"session_version" lux:"readonly"`
+	Name           string `db:"name" lux:"max=100" doc:"display name"`
+	Email          string `db:"email" lux:"required,email,unique,readonly"`
+	Avatar         string `db:"avatar" doc:"avatar image URL"`
+	SessionVersion int    `db:"session_version" lux:"readonly"`
 }
 
 // userJSON is a user's export, also how spaces list their users.

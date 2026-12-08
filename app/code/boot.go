@@ -1,10 +1,7 @@
 // Package code is the SL Cal server: spaces shared by users, their tasks as a list and a calendar.
 package code
 
-import (
-	"github.com/dux/lux-go/lux"
-	"github.com/jackc/pgx/v5/pgxpool"
-)
+import "github.com/dux/sl-cal/lux"
 
 // New builds the app on cfg.
 func New(cfg *AppConfig) (*lux.App, error) {
@@ -12,40 +9,15 @@ func New(cfg *AppConfig) (*lux.App, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := setup(app, cfg); err != nil {
-		app.Close()
-		return nil, err
-	}
+	setup(app)
 	return app, nil
 }
 
-// NewWithPool is New on a ready pool config (tests bind it to their own schema).
-func NewWithPool(cfg *AppConfig, poolCfg *pgxpool.Config) (*lux.App, error) {
-	app, err := lux.NewWithPoolConfig(&cfg.Config, poolCfg)
-	if err != nil {
-		return nil, err
-	}
-	if err := setup(app, cfg); err != nil {
-		app.Close()
-		return nil, err
-	}
-	return app, nil
-}
-
-// setup registers everything SL Cal adds to a fresh lux app and connects the Firebird database.
-func setup(app *lux.App, cfg *AppConfig) error {
+// setup registers everything SL Cal adds to a fresh lux app.
+func setup(app *lux.App) {
 	registerModels(app)
 	registerRoutes(app)
 	app.OnSeed(seed)
-	if cfg.Firebird.URL == "" {
-		return nil
-	}
-	db, err := openFirebird(cfg.Firebird.URL)
-	if err != nil {
-		return err
-	}
-	firebird = db
-	return nil
 }
 
 // registerModels registers every model with its generated API actions.

@@ -3,6 +3,8 @@ package code
 import (
 	"slices"
 	"testing"
+
+	"github.com/dux/sl-cal/lux"
 )
 
 // The first sign-in gives the user their own space; later sign-ins add none.
@@ -11,8 +13,8 @@ func TestSignInCreatesSpace(t *testing.T) {
 	ana := ta.user("ana@example.com")
 	ta.user("ana@example.com")
 
-	var spaces []*Space
-	if err := ta.sys().DB().NewSelect().Model(&spaces).Scan(t.Context()); err != nil {
+	spaces, err := lux.Select[Space](ta.sys()).All()
+	if err != nil {
 		t.Fatal(err)
 	}
 	if len(spaces) != 1 {

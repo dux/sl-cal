@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/dux/lux-go/lux"
-	"github.com/dux/lux-go/lux/asset"
+	"github.com/dux/sl-cal/lux"
+	"github.com/dux/sl-cal/lux/asset"
 )
 
 // publicDir holds the static files (the asset bundle, the favicon), served ahead of every route.

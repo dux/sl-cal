@@ -3,17 +3,15 @@ package code
 import (
 	"slices"
 
-	"github.com/dux/lux-go/lux"
-	"github.com/uptrace/bun"
+	"github.com/dux/sl-cal/lux"
 )
 
 // Space holds tasks and the users who share them. Sign-in gives every user one of their own.
 type Space struct {
-	bun.BaseModel `bun:"table:spaces"`
-	lux.Record
+	lux.Record `table:"spaces"`
 
-	Name     string   `bun:"name" lux:"required,max=100" doc:"space name"`
-	UserRefs []string `bun:"user_refs,array" lux:"index,readonly" doc:"refs of the users who share the space"`
+	Name     string   `db:"name" lux:"required,max=100" doc:"space name"`
+	UserRefs []string `db:"user_refs" lux:"readonly" doc:"refs of the users who share the space"`
 }
 
 type spaceJSON struct {
@@ -65,9 +63,8 @@ func (s *Space) Path() string { return "/spaces/" + s.Ref }
 
 // defaultSpace is the first space the user created: the one sign-in made for them.
 func defaultSpace(c *lux.Ctx, userRef string) (*Space, error) {
-	s := new(Space)
-	err := c.DB().NewSelect().Model(s).Where("creator_ref = ?", userRef).OrderExpr("created_at").Limit(1).Scan(c.Context())
-	if lux.IsNoRows(err) {
+	s, err := lux.Select[Space](c).Where("creator_ref = ?", userRef).OrderBy("created_at").First()
+	if err == nil && s == nil {
 		return nil, lux.NotFound("you have no space")
 	}
 	return s, err

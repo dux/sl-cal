@@ -6,10 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dux/lux-go/lux"
-	"github.com/dux/lux-go/lux/ptr"
-	"github.com/dux/lux-go/lux/text"
-	"github.com/uptrace/bun"
+	"github.com/dux/sl-cal/lux"
+	"github.com/dux/sl-cal/lux/ptr"
+	"github.com/dux/sl-cal/lux/text"
 )
 
 // taskStatuses are the status_sid values in workflow order; the first is the default. Their
@@ -24,19 +23,18 @@ const taskDuration = 30 * time.Minute
 
 // Task is a piece of work in a space, with the time it starts and the time it has to be done.
 type Task struct {
-	bun.BaseModel `bun:"table:tasks"`
-	lux.Record
+	lux.Record `table:"tasks"`
 
-	SpaceRef     string     `bun:"space_ref" lux:"required,immutable" doc:"ref of the space"`
-	Name         string     `bun:"name" lux:"required,max=255" doc:"task name"`
-	Description  *string    `bun:"description" lux:"max=20000" doc:"markdown description"`
-	StatusSID    string     `bun:"status_sid" lux:"max=10" doc:"todo (default), doing or done"`
-	PriorityID   int        `bun:"priority_id" doc:"3 high, 2 normal (default), 1 low"`
-	UserRefs     []string   `bun:"user_refs,array" doc:"assigned users, all users of the space"`
-	Tags         []string   `bun:"tags,array" doc:"labels"`
-	SubTasksData *string    `bun:"sub_tasks_data" lux:"max=10000" doc:"JSON list of sub-tasks: [{n: name, c: done}]"`
-	StartAt      *time.Time `bun:"start_at" doc:"when the work starts, RFC 3339"`
-	EndAt        *time.Time `bun:"end_at" doc:"when the work has to be finished, RFC 3339"`
+	SpaceRef     string     `db:"space_ref" lux:"required,immutable" doc:"ref of the space"`
+	Name         string     `db:"name" lux:"required,max=255" doc:"task name"`
+	Description  *string    `db:"description" lux:"max=20000" doc:"markdown description"`
+	StatusSID    string     `db:"status_sid" lux:"max=10" doc:"todo (default), doing or done"`
+	PriorityID   int        `db:"priority_id" doc:"3 high, 2 normal (default), 1 low"`
+	UserRefs     []string   `db:"user_refs" doc:"assigned users, all users of the space"`
+	Tags         []string   `db:"tags" doc:"labels"`
+	SubTasksData *string    `db:"sub_tasks_data" lux:"max=10000" doc:"JSON list of sub-tasks: [{n: name, c: done}]"`
+	StartAt      *time.Time `db:"start_at" doc:"when the work starts, RFC 3339"`
+	EndAt        *time.Time `db:"end_at" doc:"when the work has to be finished, RFC 3339"`
 }
 
 // Indexes serves the list and the calendar: a space's tasks by start.
@@ -148,21 +146,29 @@ func (t *Task) Validate(c *lux.Ctx) error {
 // ones assigned to that user, between to the ones whose time (start to end, either alone) touches
 // [from, to).
 func spaceTasks(c *lux.Ctx, space *Space, user string, between ...time.Time) ([]*Task, error) {
-	tasks := []*Task{}
-	q := c.DB().NewSelect().Model(&tasks).Where("space_ref = ?", space.Ref)
+	q := lux.Select[Task](c).Where("space_ref = ?", space.Ref)
 	if user != "" {
-		q = q.Where("? = ANY(user_refs)", user)
+		// user_refs is a JSON list: match the quoted ref, LIKE wildcards in it escaped
+		q = q.Where(`user_refs LIKE ? ESCAPE '\'`, `%"`+likeEscaper.Replace(user)+`"%`)
 	}
 	if len(between) == 2 {
 		q = q.Where("COALESCE(start_at, end_at) < ?", between[1]).Where("COALESCE(end_at, start_at) >= ?", between[0])
 	}
-	return tasks, q.OrderExpr("created_at").Scan(c.Context())
+	return q.OrderBy("created_at").All()
 }
+
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // spaceTags are the tags the space's tasks use, sorted: the task dialog suggests them.
 func spaceTags(c *lux.Ctx, space *Space) ([]string, error) {
+	tasks, err := lux.Select[Task](c).Where("space_ref = ?", space.Ref).All()
+	if err != nil {
+		return nil, err
+	}
 	tags := []string{}
-	err := c.DB().NewSelect().TableExpr("tasks").ColumnExpr("DISTINCT unnest(tags) AS tag").
-		Where("space_ref = ?", space.Ref).OrderExpr("tag").Scan(c.Context(), &tags)
-	return tags, err
+	for _, t := range tasks {
+		tags = append(tags, t.Tags...)
+	}
+	slices.Sort(tags)
+	return slices.Compact(tags), nil
 }
