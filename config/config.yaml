@@ -10,6 +10,9 @@ development:
   secret: dev-secret-sl-cal-not-for-production-use-0123456789
   db:
     url: postgres:///sl_cal?host=/tmp
+  # Firebird 3 from bin/firebird (dboss runs it), its database files in ./data
+  firebird:
+    url: sl_cal:sl_cal@localhost:3050/var/lib/firebird/data/sl_cal.fdb?timezone=UTC
 
 test:
   host: http://lvh.me:3000

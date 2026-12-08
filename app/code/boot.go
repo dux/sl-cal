@@ -12,7 +12,10 @@ func New(cfg *AppConfig) (*lux.App, error) {
 	if err != nil {
 		return nil, err
 	}
-	setup(app)
+	if err := setup(app, cfg); err != nil {
+		app.Close()
+		return nil, err
+	}
 	return app, nil
 }
 
@@ -22,15 +25,27 @@ func NewWithPool(cfg *AppConfig, poolCfg *pgxpool.Config) (*lux.App, error) {
 	if err != nil {
 		return nil, err
 	}
-	setup(app)
+	if err := setup(app, cfg); err != nil {
+		app.Close()
+		return nil, err
+	}
 	return app, nil
 }
 
-// setup registers everything SL Cal adds to a fresh lux app.
-func setup(app *lux.App) {
+// setup registers everything SL Cal adds to a fresh lux app and connects the Firebird database.
+func setup(app *lux.App, cfg *AppConfig) error {
 	registerModels(app)
 	registerRoutes(app)
 	app.OnSeed(seed)
+	if cfg.Firebird.URL == "" {
+		return nil
+	}
+	db, err := openFirebird(cfg.Firebird.URL)
+	if err != nil {
+		return err
+	}
+	firebird = db
+	return nil
 }
 
 // registerModels registers every model with its generated API actions.

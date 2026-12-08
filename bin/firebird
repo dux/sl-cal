@@ -1,0 +1,17 @@
+#!/bin/sh
+# runs the development Firebird 3 server in docker on port 3050, its database files in ./data
+set -e
+cd "$(dirname "$0")/.."
+mkdir -p data
+# a container left over from a killed run holds the name and the port
+docker rm -f sl-cal-firebird >/dev/null 2>&1 || true
+# Firebird 3 has no arm64 image; docker runs the amd64 one under emulation
+exec docker run --rm --name sl-cal-firebird --platform linux/amd64 \
+	-p 3050:3050 \
+	-v "$PWD/data:/var/lib/firebird/data" \
+	-e FIREBIRD_ROOT_PASSWORD=masterkey \
+	-e FIREBIRD_USER=sl_cal \
+	-e FIREBIRD_PASSWORD=sl_cal \
+	-e FIREBIRD_DATABASE=sl_cal.fdb \
+	-e FIREBIRD_DATABASE_DEFAULT_CHARSET=UTF8 \
+	firebirdsql/firebird:3
