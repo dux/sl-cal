@@ -61,7 +61,7 @@
 
     setStart(value) {
       const start = value ? new Date(value).getTime() / 1000 : null
-      this.save(TaskView.durationParams(start, this.duration ?? 30), 'start')
+      this.save(TaskView.durationParams(start, this.duration ?? TaskView.defaultDuration), 'start')
     }
 
     setDuration(value) {
@@ -125,17 +125,14 @@
 </ui-section>
 
 <ui-section title="Duration" icon="calendar-check">
-  <select class="field" aria-label="Duration" disabled={props.task.start_at == null} onchange="fez.setDuration(this.value)">
-    {#if duration == null}
-      <option value="" selected disabled>Odaberi trajanje</option>
-    {/if}
-    {#if customDuration}
-      <option value={duration} selected disabled>{duration} min (trenutno)</option>
-    {/if}
+  <div class="grid grid-cols-5 gap-1.5">
     {#each TaskView.durations as item}
-      <option value={item[0]} selected={duration === item[0]}>{item[1]}</option>
+      <button type="button" class={TaskView.durationButton(duration === item[0])} disabled={props.task.start_at == null} onclick="fez.setDuration({item[0]})">{item[1]}</button>
     {/each}
-  </select>
+  </div>
+  {#if customDuration}
+    <p class="mt-2 text-xs text-stone-500">Trenutno: {duration} min</p>
+  {/if}
   {#if props.task.start_at == null}
     <p class="mt-2 text-xs text-stone-500">Prvo odaberi početak zadatka.</p>
   {/if}

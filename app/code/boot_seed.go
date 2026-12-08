@@ -123,7 +123,7 @@ func seedTasks(today time.Time, users []*User) []*Task {
 				at := today.AddDate(0, 0, s.from+r.IntN(s.to-s.from+1)).Add(time.Duration(8+r.IntN(10)) * time.Hour)
 				switch r.IntN(3) {
 				case 0:
-					t.StartAt = &at
+					t.StartAt = &at // lasts taskDuration
 				case 1:
 					t.EndAt = &at
 				default:

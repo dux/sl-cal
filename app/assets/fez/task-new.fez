@@ -10,6 +10,7 @@
     init() {
       this.state.busy = false
       this.state.start = this.props.start || ''
+      this.state.duration = TaskView.defaultDuration
     }
 
     onMount() {
@@ -24,7 +25,7 @@
         const task = await TaskView.add({
           space_ref: this.props.space_ref,
           name,
-          ...TaskView.durationParams(data.start_at ? new Date(data.start_at).getTime() / 1000 : null, Number(data.duration || 30)),
+          ...TaskView.durationParams(data.start_at ? new Date(data.start_at).getTime() / 1000 : null, Number(data.duration)),
         })
         Dialog.close()
         TaskView.saved(task)
@@ -43,18 +44,19 @@
     <label class="field-label" for="new-task-name">Name</label>
     <input id="new-task-name" class="field" type="text" name="name" fez:this="nameInput" placeholder="What needs to be done?" required autocomplete="off" maxlength="255" />
   </div>
-  <div class="mb-6 grid grid-cols-2 gap-3">
+  <div class="mb-6 grid gap-4">
     <div>
       <label class="field-label" for="new-task-start">Start</label>
       <input id="new-task-start" class="field" type="datetime-local" name="start_at" value={state.start} onchange="fez.state.start = this.value" />
     </div>
     <div>
-      <label class="field-label" for="new-task-duration">Duration</label>
-      <select id="new-task-duration" class="field" name="duration" disabled={!state.start}>
+      <span class="field-label">Duration</span>
+      <input type="hidden" name="duration" value={state.duration} />
+      <div class="grid grid-cols-5 gap-1.5">
         {#each TaskView.durations as item}
-          <option value={item[0]} selected={item[0] === 30}>{item[1]}</option>
+          <button type="button" class={TaskView.durationButton(state.duration === item[0])} disabled={!state.start} onclick="fez.state.duration = {item[0]}">{item[1]}</button>
         {/each}
-      </select>
+      </div>
       {#if !state.start}
         <p class="mt-2 text-xs text-stone-500">Prvo odaberi početak zadatka.</p>
       {/if}

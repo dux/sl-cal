@@ -25,8 +25,9 @@ func TestTaskAccess(t *testing.T) {
 	mustErr(t, ta.session(bob).Create(&Task{SpaceRef: space.Ref, Name: "Sneak in"}), "not your space")
 }
 
-// A task gets its defaults and sorted unique tags; the rules refuse a finish before the start,
-// unknown statuses and priorities, assignees from outside the space and broken sub-tasks.
+// A task gets its defaults (a new task with a start lasts 30 minutes) and sorted unique tags; the
+// rules refuse a finish before the start, unknown statuses and priorities, assignees from outside
+// the space and broken sub-tasks.
 func TestTaskRules(t *testing.T) {
 	ta := newTestApp(t)
 	ana, bob := ta.user("ana@example.com"), ta.user("bob@example.com")
@@ -71,5 +72,10 @@ func TestTaskRules(t *testing.T) {
 	})
 	if ok.UserRefs[0] != ana.Ref {
 		t.Errorf("assignees = %q, want Ana", ok.UserRefs)
+	}
+
+	short := ta.task(ana, space, "Call", func(t *Task) { t.StartAt = &start })
+	if want := start.Add(30 * time.Minute); short.EndAt == nil || !short.EndAt.Equal(want) {
+		t.Errorf("end_at = %v, want %v", short.EndAt, want)
 	}
 }

@@ -19,6 +19,9 @@ var taskStatuses = []string{"todo", "doing", "done"}
 // taskPriorities are the priority_id values: 3 high, 2 normal (the default), 1 low.
 var taskPriorities = []int{3, 2, 1}
 
+// taskDuration is how long a task created with a start and no finish lasts.
+const taskDuration = 30 * time.Minute
+
 // Task is a piece of work in a space, with the time it starts and the time it has to be done.
 type Task struct {
 	bun.BaseModel `bun:"table:tasks"`
@@ -86,8 +89,12 @@ func (t *Task) Can(c *lux.Ctx, _ lux.Action) error {
 	return err
 }
 
-// BeforeSave trims the text, fills the defaults and keeps tags and assignees sorted and unique.
-func (t *Task) BeforeSave(*lux.Ctx, lux.Action) error {
+// BeforeSave trims the text, fills the defaults (a new task with a start lasts taskDuration) and
+// keeps tags and assignees sorted and unique.
+func (t *Task) BeforeSave(_ *lux.Ctx, act lux.Action) error {
+	if act == lux.Create && t.StartAt != nil && t.EndAt == nil {
+		t.EndAt = ptr.NonZero(t.StartAt.Add(taskDuration))
+	}
 	t.Name = strings.TrimSpace(t.Name)
 	t.Description = ptr.NonZero(strings.TrimSpace(ptr.Val(t.Description)))
 	t.SubTasksData = ptr.NonZero(strings.TrimSpace(ptr.Val(t.SubTasksData)))

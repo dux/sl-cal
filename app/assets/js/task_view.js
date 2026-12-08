@@ -3,7 +3,12 @@
 
 export const statuses = [['todo', 'To do'], ['doing', 'In progress'], ['done', 'Done']]
 export const priorities = [[3, 'High'], [2, 'Normal'], [1, 'Low']]
-export const durations = [[10, '10 min'], [30, '30 min'], [60, '60 min'], [240, '4 sata']]
+export const durations = [
+  [15, '15min'], [30, '30min'], [60, '1h'], [120, '2h'], [180, '3h'],
+  [240, '4h'], [300, '5h'], [360, '6h'], [420, '7h'], [480, '8h'],
+]
+export const defaultDuration = 30
+export const durationButton = (active) => (active ? 'btn-primary' : 'btn') + ' px-2 py-1 text-xs'
 
 export function durationMinutes(task) {
   return task.start_at != null && task.end_at != null ? (task.end_at - task.start_at) / 60 : null
