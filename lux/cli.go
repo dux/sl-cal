@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
+	"net/url"
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"syscall"
 	"text/tabwriter"
 )
@@ -64,6 +67,36 @@ var builtinCommands = []Command{
 			return app.Seed(ctx)
 		}},
 	profileCommand(),
+	{Name: "check", Summary: "checks .env, the config and the database, then reports them (the start scripts run it)",
+		Run: func(ctx context.Context, app *App, _ []string) error { return app.check(ctx, os.Stdout) }},
+}
+
+// check reports what boot already checked (.env parses, the config is valid, the database
+// answers) and flags .env keys lux does not read, which are usually typos.
+func (a *App) check(ctx context.Context, out io.Writer) error {
+	vars, err := ReadDotEnv()
+	if err != nil {
+		return err
+	}
+	keys := slices.Sorted(maps.Keys(vars))
+	if len(keys) == 0 {
+		fmt.Fprintln(out, "ok    .env: none, the config file's values")
+	} else {
+		fmt.Fprintf(out, "ok    .env: %s\n", strings.Join(keys, ", "))
+	}
+	for _, k := range keys {
+		if !slices.Contains(dotEnvKeys, k) {
+			fmt.Fprintf(out, "warn  .env: %s is not a setting lux reads (%s)\n", k, strings.Join(dotEnvKeys, ", "))
+		}
+	}
+	fmt.Fprintf(out, "ok    config: %s, %s, listening on %s\n", a.Config.Env, a.Config.Host, a.Config.Listen)
+	var version string
+	if err := a.DB().One(ctx, "SELECT rdb$get_context('SYSTEM', 'ENGINE_VERSION') FROM rdb$database", nil, &version); err != nil {
+		return err
+	}
+	u, _ := url.Parse(a.Config.DB.URL)
+	fmt.Fprintf(out, "ok    database: Firebird %s at %s, %s\n", version, u.Host, u.Path)
+	return nil
 }
 
 // Main is an app's main: it runs the command named by the first argument (help when none) on

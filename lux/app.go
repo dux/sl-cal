@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -83,11 +84,14 @@ func New(cfg interface{ luxConfig() *Config }) (*App, error) {
 
 // NewWithConfig builds an app from a loaded config (LoadConfig), for an app that reads the file
 // itself: db.url is the Firebird database, db.max_conns caps its open connections. It checks
-// that the database answers, so a server that is down fails the boot, not the first request, and
-// creates a database file on this machine that does not exist yet (createLocalDB).
+// that the server and the database answer, so a server that is down fails the boot, not the first
+// request, and creates a database file on this machine that does not exist yet (createLocalDB).
 func NewWithConfig(cfg *Config) (*App, error) {
 	aead, err := sessionAEAD(cfg.Secret)
 	if err != nil {
+		return nil, err
+	}
+	if err := dialDB(cfg.DB.URL); err != nil {
 		return nil, err
 	}
 	sqldb, err := sql.Open("firebirdsql", cfg.DB.URL)
@@ -123,6 +127,24 @@ func NewWithConfig(cfg *Config) (*App, error) {
 	}
 	a.initDebug()
 	return a, nil
+}
+
+// dialDB checks that the Firebird server of dbURL takes connections, for a clearer error than the
+// driver's when it is not running.
+func dialDB(dbURL string) error {
+	u, err := url.Parse(dbURL)
+	if err != nil || u.Scheme != "firebird" || u.Host == "" {
+		return errors.New("config: db.url must look like firebird://user:password@host:3050/path/db.fdb")
+	}
+	addr := u.Host
+	if u.Port() == "" {
+		addr = net.JoinHostPort(u.Hostname(), "3050")
+	}
+	conn, err := net.DialTimeout("tcp", addr, dbConnectTimeout)
+	if err != nil {
+		return fmt.Errorf("lux: the Firebird server at %s does not answer; is it running? (%w)", addr, err)
+	}
+	return conn.Close()
 }
 
 // dbConnectTimeout bounds the boot's first connection to the database.

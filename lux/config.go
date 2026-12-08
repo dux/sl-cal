@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -92,7 +94,8 @@ func (c *Config) Dev() bool { return c.Env != "production" }
 var envNames = []string{"development", "production", "test"}
 
 // ReadDotEnv parses ./.env, then ./.env.local (which wins): KEY=value lines, blank lines and
-// # comments skipped, an "export " prefix and surrounding quotes dropped. Missing files are fine.
+// # comments skipped, an "export " prefix and surrounding quotes dropped. Missing files are fine;
+// any other line is an error, naming its file and line.
 func ReadDotEnv() (map[string]string, error) {
 	vars := map[string]string{}
 	for _, path := range []string{".env", ".env.local"} {
@@ -103,18 +106,26 @@ func ReadDotEnv() (map[string]string, error) {
 		if err != nil {
 			return nil, err
 		}
+		n := 0
 		for line := range strings.Lines(string(raw)) {
+			n++
 			line = strings.TrimSpace(line)
-			key, value, ok := strings.Cut(line, "=")
-			if !ok || strings.HasPrefix(line, "#") {
+			if line == "" || strings.HasPrefix(line, "#") {
 				continue
 			}
+			key, value, ok := strings.Cut(line, "=")
 			key = strings.TrimSpace(strings.TrimPrefix(key, "export "))
+			if !ok || key == "" || strings.ContainsAny(key, " \t") {
+				return nil, fmt.Errorf("%s:%d: not a KEY=value line: %q", path, n, line)
+			}
 			vars[key] = strings.Trim(strings.TrimSpace(value), `"'`)
 		}
 	}
 	return vars, nil
 }
+
+// dotEnvKeys are the env vars lux reads (LoadConfig, Main).
+var dotEnvKeys = []string{"LUX_ENV", "HOST", "PORT", "SECRET", "DB_URL"}
 
 // LoadDotEnv sets the ReadDotEnv vars the environment does not set already, so the real
 // environment wins over .env.local, which wins over .env. Call it before LoadConfig.
@@ -199,6 +210,9 @@ func LoadConfig(target interface{ luxConfig() *Config }, path string) error {
 		cfg.Host = v
 	}
 	if v := os.Getenv("PORT"); v != "" {
+		if _, err := strconv.ParseUint(v, 10, 16); err != nil {
+			return fmt.Errorf("PORT must be a port number, got %q", v)
+		}
 		cfg.Listen = "127.0.0.1:" + v
 	}
 	if v := os.Getenv("SECRET"); v != "" {
@@ -219,6 +233,12 @@ func LoadConfig(target interface{ luxConfig() *Config }, path string) error {
 // URL of that file on this machine's Firebird server, as SYSDBA with the password the Firebird
 // installer sets, and makes the file's directory; NewWithConfig creates a missing file.
 func (c *Config) localDB() error {
+	if strings.Contains(c.DB.URL, "@") {
+		return errors.New("config: db.url: a server URL starts with firebird://")
+	}
+	if runtime.GOOS == "windows" {
+		return errors.New("config: db.url: on Windows give the full URL, firebird://SYSDBA:password@localhost:3050/C:/path/db.fdb")
+	}
 	path, err := filepath.Abs(c.DB.URL)
 	if err != nil {
 		return err

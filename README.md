@@ -65,22 +65,18 @@ Check it with `nc -z localhost 3050 && echo up`, restart it with `sudo launchctl
 
 ```sh
 bin/app seed         # first run: creates data/sl_cal.fdb, migrates, adds the demo data
-bin/app serve        # http://lvh.me:3000
+bin/start_mac.sh     # checks .env, the config and Firebird (bin/app check), then starts dboss
 ```
 
-The app connects to Firebird on boot and refuses to start when the server isn't running.
-
-For frontend work, run the Rollup watch (with livereload) next to it:
+`bin/start_mac.sh` runs `dboss s` from `./dboss.yaml`: the app on http://lvh.me:3115 and the Rollup watch (with livereload).
+Without dboss, start the two yourself:
 
 ```sh
+bin/app serve        # http://lvh.me:3000
 bin/dev-assets.sh
 ```
 
-Or start all of them with dboss, as defined in `./dboss.yaml`:
-
-```sh
-dboss s
-```
+The app connects to Firebird on boot and refuses to start when the server isn't running.
 
 In development, a request from localhost can sign in as any user with `?uref=<email>`, e.g. `http://lvh.me:3000/?uref=ana@example.com`.
 The "Sign in with AuthCog" button uses the hosted AuthCog realm (`auth.authcog.com`).
@@ -96,14 +92,14 @@ The client's Firebird 3 runs as a Windows service that starts at boot; its `SYSD
    GOOS=windows GOARCH=amd64 go build -o sl-cal.exe .
    ```
 
-2. Copy `sl-cal.exe`, `config\`, `app\views\` and `public\` to one folder on the client, e.g. `C:\SlCal\`: the app reads its views and assets from the disk next to it.
+2. Copy `sl-cal.exe`, `config\`, `app\views\`, `public\`, `bin\start_pc.bat` and `.env.dev` to one folder on the client, e.g. `C:\SlCal\`: the app reads its views and assets from the disk next to it.
 3. Create the empty database once, with Firebird's `isql`:
 
    ```sql
    CREATE DATABASE 'C:\SlCal\data\sl_cal.fdb' USER 'SYSDBA' PASSWORD '<password>' DEFAULT CHARACTER SET UTF8;
    ```
 
-4. Write `C:\SlCal\.env`:
+4. Copy `.env.dev` to `C:\SlCal\.env` and fill it in:
 
    ```
    LUX_ENV=production
@@ -112,14 +108,9 @@ The client's Firebird 3 runs as a Windows service that starts at boot; its `SYSD
    DB_URL=firebird://SYSDBA:<password>@localhost:3050/C:/SlCal/data/sl_cal.fdb
    ```
 
-5. Start it from `C:\SlCal`:
-
-   ```
-   sl-cal.exe migrate
-   sl-cal.exe serve
-   ```
-
-6. To keep it running, register `sl-cal.exe serve` as a Windows service (e.g. with [NSSM](https://nssm.cc)) or as a Task Scheduler task at startup, with `C:\SlCal` as its working folder.
+5. Run `sl-cal.exe migrate` once in `C:\SlCal`, then start the app with `bin\start_pc.bat`.
+   It checks `.env`, the config and the Firebird server (`sl-cal.exe check`), stops with the problem when one fails, and otherwise serves until its window closes.
+6. To keep it running without a window, register `sl-cal.exe serve` as a Windows service (e.g. with [NSSM](https://nssm.cc)) or as a Task Scheduler task at startup, with `C:\SlCal` as its working folder.
 
 On Windows, `DB_URL` must be the full `firebird://` URL with a `C:/...` path: a plain file path, and creating a missing database on first run, work on Mac and Linux only.
 The app listens on `127.0.0.1:3000` (or `127.0.0.1:PORT`), so other computers can't reach it; to serve the client's network, add a `production` section to `./config/config.yaml` with `listen: 0.0.0.0:3000`.
@@ -129,6 +120,8 @@ Sign-in goes through AuthCog, so `HOST` must be the address users open, register
 
 ```sh
 bin/help             # lists the bin scripts and the app commands
+bin/start_mac.sh     # bin/app check, then dboss s
+bin/app check        # checks .env, the config and the database, and reports them
 bin/test-firebird3   # go test against Firebird 3 in docker, the client's version: run it before a release
 bin/app serve        # serves until SIGINT or SIGTERM
 bin/app migrate      # migrates the schema
@@ -150,6 +143,9 @@ These env vars override the file, and can also be set in `.env` or `.env.local`:
 * `PORT` - listen port
 * `SECRET` - session and signing secret, at least 32 bytes (required in every env)
 * `DB_URL` - Firebird URL, `firebird://user:password@host:3050/path/on/the/server/db.fdb`, or a file path for a database on this machine's server; `bin/app` and `bin/test` drop an exported `DB_URL`, so set it in `.env` instead
+
+`./.env.dev` is the commented example to copy to `.env`.
+`.env` takes `KEY=value` lines and `#` comments; any other line stops the app with its line number, and `bin/app check` warns about keys lux does not read (usually typos).
 
 Development defaults to `data/sl_cal.fdb`, tests to `data/test/`.
 A `db.url` that is a file path means that file on this machine's Firebird server, connected as `SYSDBA` with the installer's password `masterkey`; the app creates the file on first run.
