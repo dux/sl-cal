@@ -6,6 +6,7 @@
     <li><code>name</code> - form field name, posts <code>YYYY-MM-DDTHH:MM</code> (what a datetime-local posts), <code>YYYY-MM-DD</code> without time, empty when cleared</li>
     <li><code>value</code> - initial value in the same format; a date picker takes a datetime and keeps its date</li>
     <li><code>time</code> - <code>"false"</code> drops the hour and minute grids</li>
+    <li>The trigger ends with how far the value is from now (<code>&sdot; in 6h 5m</code>, <code>&sdot; 2d ago</code>), left out when the field has no room for it</li>
     <li><code>step</code> - minutes between minute choices (default 5); a time off the step snaps down to it</li>
     <li><code>placeholder</code> - trigger text while empty</li>
     <li><code>onchange</code> - called with the new value (same format, '' when cleared) on every change</li>
@@ -41,7 +42,6 @@
   }
 
   const HOURS = Array.from({ length: 24 }, (_, i) => i)
-  const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
   // six Monday first weeks, so the popup keeps its height from month to month
   const days = ({ y, m }, parts) => {
@@ -58,9 +58,10 @@
     })
   }
 
+  // 08.12.2026., with time 08.12.2026. 14:30
   const label = (p, time) => {
-    const day = `${WEEKDAYS[new Date(p.y, p.m, p.d).getDay()]}, ${p.d} ${MONTHS[p.m].slice(0, 3)} ${p.y}`
-    return time ? `${day}, ${pad(p.h)}:${pad(p.min)}` : day
+    const day = `${pad(p.d)}.${pad(p.m + 1)}.${p.y}.`
+    return time ? `${day} ${pad(p.h)}:${pad(p.min)}` : day
   }
 
   // how far the value is from now: 'in 6h 5m', '2y 5d ago'; a date picker counts whole days
@@ -98,6 +99,20 @@
       this.state.minutes = Array.from({ length: Math.ceil(60 / this.step()) }, (_, i) => i * this.step())
     }
 
+    afterRender() {
+      this.fit()
+    }
+
+    // the relative part goes when the trigger's one line has no room for it (the CSS wraps it
+    // out of sight first), so the button shrinks back to the date instead of keeping the width
+    fit() {
+      const rel = this.find('.dt-rel')
+      if (!rel) return
+      rel.hidden = false
+      const trigger = rel.parentElement
+      rel.hidden = trigger.scrollHeight > trigger.clientHeight
+    }
+
     onMount() {
       this.on('click', (e) => {
         if (this.state.open && !this.root.contains(e.target)) this.close()
@@ -109,7 +124,10 @@
         e.stopPropagation()
         this.close()
       }, { capture: true })
-      this.on('resize', () => this.place(), { throttle: 50 })
+      this.on('resize', () => {
+        this.place()
+        this.fit()
+      }, { throttle: 50 })
       this.on('scroll', () => this.place(), { throttle: 50 })
     }
 
@@ -230,25 +248,37 @@
 <style>
   position: relative;
   display: inline-block;
+  max-width: 100%;
 
+  /* a button as wide as its text (izlazni.com's .btn), the calendar icon first. One line high:
+     when the field is narrower than its text, the relative part wraps to a second line and the
+     overflow hides it */
   .dt-trigger {
-    display: flex;
+    display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
-    min-width: 240px;
-    height: 40px;
-    padding: 0 12px 0 10px;
-    border: 1px solid #ccc;
+    align-content: flex-start;
+    column-gap: 7px;
+    box-sizing: border-box;
+    max-width: 100%;
+    height: 33px;
+    overflow: hidden;
+    padding: 3px 15px 4px 12px;
+    border: 1px solid #ddd;
     border-radius: 5px;
     background: #fff;
+    box-shadow: rgba(0, 0, 0, 0.02) 0px 4px 4px -1px, rgba(0, 0, 0, 0.06) 0px 1px 1px 0px;
     font-family: inherit;
-    font-size: 1rem;
-    color: #333;
+    font-size: 16px;
+    font-weight: 500;
+    line-height: 24px;
+    color: #444;
+    white-space: nowrap;
     cursor: pointer;
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
 
     &:hover {
-      border-color: #aaa;
+      box-shadow: rgba(0, 0, 0, 0.1) 0px 4px 4px -1px, rgba(0, 0, 0, 0.06) 0px 1px 1px 0px;
     }
 
     &.open, &:focus-visible {
@@ -257,9 +287,12 @@
       box-shadow: 0 0 0 3px rgba(88, 114, 210, 0.15);
     }
 
+    & > * {
+      flex: none;
+    }
+
     .dt-rel {
-      color: #6b7280;
-      white-space: nowrap;
+      color: #9ca3af;
     }
 
     .dt-empty {
@@ -475,6 +508,54 @@
       }
     }
   }
+
+  .dt-done {
+    display: none;
+  }
+
+  /* phones: the popup is a sheet across the bottom of the screen, the calendar above the hour
+     and minute grids, every cell stretched to the width */
+  @media (max-width: 639px) {
+    .dt-pop, .dt-pop.above, .dt-pop.right {
+      position: fixed;
+      top: auto;
+      right: 8px;
+      bottom: 8px;
+      left: 8px;
+      max-height: calc(100vh - 16px);
+      overflow-y: auto;
+    }
+
+    .dt-body {
+      flex-direction: column;
+    }
+
+    .dt-cal {
+      width: auto;
+    }
+
+    .dt-grid {
+      grid-template-columns: repeat(7, 1fr);
+    }
+
+    .dt-time {
+      padding: 12px 0 0;
+      border-top: 1px solid #f3f4f6;
+      border-left: 0;
+    }
+
+    .dt-cols > div {
+      flex: var(--cols);
+    }
+
+    .dt-tgrid {
+      grid-template-columns: repeat(var(--cols), 1fr);
+    }
+
+    .dt-done {
+      display: block;
+    }
+  }
 </style>
 
 {#if props.name}
@@ -485,7 +566,9 @@
   <ui-icon name="calendar-blank" size="18" color="#6b7280" />
   {#if state.label}
     <span>{state.label}</span>
-    <span class="dt-rel">- {state.relative}</span>
+    {#if state.relative}
+      <span class="dt-rel">&sdot; {state.relative}</span>
+    {/if}
   {:else}
     <span class="dt-empty">{props.placeholder || (props.time ? 'Pick a date and time' : 'Pick a date')}</span>
   {/if}
@@ -517,17 +600,17 @@
         <div class="dt-time">
           <div class="dt-time-head">{fez.pad(state.parts.h)}:{fez.pad(state.parts.min)}</div>
           <div class="dt-cols">
-            <div>
+            <div style="--cols: {fez.cols(fez.hours())}">
               <div class="dt-dow">Hour</div>
-              <div class="dt-tgrid" style="--cols: {fez.cols(fez.hours())}">
+              <div class="dt-tgrid">
                 {#each fez.hours() as h}
                   <span class="dt-cell" class:on={h === state.parts.h} onclick="fez.pickHour({h})">{fez.pad(h)}</span>
                 {/each}
               </div>
             </div>
-            <div>
+            <div style="--cols: {fez.cols(state.minutes)}">
               <div class="dt-dow">Minute</div>
-              <div class="dt-tgrid" style="--cols: {fez.cols(state.minutes)}">
+              <div class="dt-tgrid">
                 {#each state.minutes as min}
                   <span class="dt-cell" class:on={min === state.parts.min} onclick="fez.pickMinute({min})">{fez.pad(min)}</span>
                 {/each}
@@ -539,6 +622,7 @@
     </div>
     <div class="dt-foot">
       <button type="button" class="dt-btn dt-clear" onclick="fez.clear()">Clear</button>
+      <button type="button" class="dt-btn dt-done" onclick="fez.close()">Done</button>
     </div>
   </div>
 {/if}
