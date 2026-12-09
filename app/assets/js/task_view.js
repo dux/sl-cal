@@ -103,9 +103,6 @@ export function remove(ref) {
 // The API speaks Unix seconds out and RFC 3339 in; forms use datetime-local in the browser's zone.
 
 const pad = (n) => String(n).padStart(2, '0')
-const DAY = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
-const TIME = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' })
-const HOUR = new Intl.DateTimeFormat(undefined, { hour: 'numeric' })
 
 // dayKey is a Date's local day, 2026-12-08
 export const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
@@ -121,17 +118,23 @@ export function toInput(unix) {
 export const fromInput = (value) => (value ? new Date(value).toISOString() : null)
 
 // time is a Unix time's clock time, 09:30
-export const time = (unix) => TIME.format(new Date(unix * 1000))
+export function time(unix) {
+  const d = new Date(unix * 1000)
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
 
-// date is a Unix time's day, "Tue, Dec 8"
-export const date = (unix) => DAY.format(new Date(unix * 1000))
+// date is a Unix time's day, 08.12.2026.
+export function date(unix) {
+  const d = new Date(unix * 1000)
+  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}.`
+}
 
-// hour is an hour of the day as a short label, "9 AM"
-export const hour = (h) => HOUR.format(new Date(2000, 0, 1, h))
+// hour is an hour of the day as a label, 09:00
+export const hour = (h) => `${pad(h)}:00`
 
 const dayTime = (unix) => `${date(unix)} ${time(unix)}`
 
-// range is a task's time as text: "Tue, 8 Dec 10:00 - 12:00", "due Fri, 11 Dec 17:00", ''.
+// range is a task's time as text: "08.12.2026. 10:00 - 12:00", "due 11.12.2026. 17:00", ''.
 // withDay false leaves the day out of a one-day task ("10:00 - 12:00"), for a list of one day.
 export function range(task, withDay = true) {
   const { start_at: start, end_at: end } = task
