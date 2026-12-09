@@ -72,12 +72,12 @@
     }
 
     chipClass(task) {
-      return 'mb-0.5 block w-full cursor-pointer truncate rounded px-1.5 py-0.5 text-left text-xs ' + TaskView.chipTone(task)
+      return 'mb-0.5 block w-full cursor-pointer truncate rounded px-1.5 py-0.5 text-left text-sm ' + TaskView.chipTone(task)
     }
 
     dayClass(day) {
-      if (day.today) return 'grid h-6 w-6 place-items-center rounded-full bg-indigo-600 text-xs font-semibold text-white'
-      return day.in_month ? 'px-1 text-xs font-medium leading-6 text-stone-700' : 'px-1 text-xs leading-6 text-stone-400'
+      if (day.today) return 'grid h-6 w-6 place-items-center rounded-full bg-indigo-600 text-sm font-semibold text-white'
+      return day.in_month ? 'px-1 text-sm font-medium leading-6 text-stone-700' : 'px-1 text-sm leading-6 text-stone-400'
     }
 
     // a chip's time: the start, else "due" and the finish
@@ -105,7 +105,7 @@
 </div>
 
 <div class="overflow-hidden rounded-xl border border-stone-200 bg-white">
-  <div class="grid grid-cols-7 border-b border-stone-200 bg-stone-50 text-xs font-semibold uppercase tracking-wide text-stone-500">
+  <div class="grid grid-cols-7 border-b border-stone-200 bg-stone-50 text-sm font-semibold uppercase tracking-wide text-stone-500">
     {#each weekdays as name}
       <div class="px-2 py-2">{name}</div>
     {/each}

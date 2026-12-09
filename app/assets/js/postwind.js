@@ -14,7 +14,7 @@ PostWind.init({
     'btn-danger': 'btn-base border-red-200 bg-white text-red-700 shadow-xs hover:bg-red-50',
     field: 'block w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 focus:border-indigo-500 focus:outline-none focus:ring-3 focus:ring-indigo-500/15',
     'field-label': 'mb-1 block text-sm font-medium text-stone-600',
-    badge: 'inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-medium',
+    badge: 'inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-sm font-medium',
     // api-form's box and its field error bubble
     form: 'block rounded-lg border border-stone-200 bg-white p-5',
     'error-message': 'block rounded-b-md border border-t-0 border-red-200 bg-red-50 px-2.5 py-1 text-sm text-red-800 cursor-pointer',

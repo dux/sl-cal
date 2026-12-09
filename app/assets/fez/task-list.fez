@@ -112,7 +112,7 @@
 
 {#each groups as group}
   <section class="mb-8">
-    <h2 class={'mb-2 text-xs font-semibold uppercase tracking-wide ' + group.tone}>
+    <h2 class={'mb-2 text-sm font-semibold uppercase tracking-wide ' + group.tone}>
       <button type="button" class="-ml-1 flex cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 uppercase tracking-wide hover:bg-stone-100" aria-expanded={state.collapsed.includes(group.key) ? 'false' : 'true'} onclick="fez.toggle('{group.key}')">
         <span class={'flex transition-transform ' + (state.collapsed.includes(group.key) ? '' : 'rotate-90')}><ui-icon name="caret-right" size="12"></ui-icon></span>
         {group.title}

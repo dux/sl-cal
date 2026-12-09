@@ -8,7 +8,7 @@ export const durations = [
   [240, '4h'], [300, '5h'], [360, '6h'], [420, '7h'], [480, '8h'],
 ]
 export const defaultDuration = 30
-export const durationButton = (active) => (active ? 'btn-primary' : 'btn') + ' px-2 py-1 text-xs'
+export const durationButton = (active) => (active ? 'btn-primary' : 'btn') + ' px-1 py-1 text-sm'
 
 export function durationMinutes(task) {
   return task.start_at != null && task.end_at != null ? (task.end_at - task.start_at) / 60 : null

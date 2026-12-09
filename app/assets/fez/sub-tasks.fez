@@ -128,7 +128,7 @@
           <input id="new-sub-task" class="field py-1" type="text" placeholder="new sub-task name..." onblur="fez.stopAdd()" />
         </form>
       {:else}
-        <button type="button" class={state.tasks.length ? 'btn px-2 py-0.5 text-xs' : 'btn -ml-7 px-2 py-0.5 text-xs'} onclick="fez.startAdd()">Add sub-task +</button>
+        <button type="button" class={state.tasks.length ? 'btn px-2 py-0.5 text-sm' : 'btn -ml-7 px-2 py-0.5 text-sm'} onclick="fez.startAdd()">Add sub-task +</button>
       {/if}
     </td>
   </tr>

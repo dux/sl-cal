@@ -61,7 +61,7 @@
 
 <div class="flex flex-wrap items-center gap-1.5">
   {#each state.tags as tag}
-    <button type="button" class="btn px-2 py-0.5 text-xs" title="Remove tag" onclick="fez.removeTag('{tag}')">{tag} <span class="text-stone-400">&times;</span></button>
+    <button type="button" class="btn px-2 py-0.5 text-sm" title="Remove tag" onclick="fez.removeTag('{tag}')">{tag} <span class="text-stone-400">&times;</span></button>
   {/each}
   <input type="text" class="field w-36 py-1" fez:this="inputMain" onkeydown="fez.submitTags(event)" onblur="fez.submitTags(event, true)" placeholder="tag name" />
 </div>

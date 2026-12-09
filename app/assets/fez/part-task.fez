@@ -18,8 +18,8 @@
     }
 
     get nameClass() {
-      const fit = this.props.compact ? 'break-words ' : 'truncate '
-      return fit + (this.done ? 'text-sm text-stone-400 line-through' : 'text-sm font-medium text-stone-900')
+      const fit = this.props.compact ? 'break-words text-base ' : 'truncate text-sm '
+      return fit + (this.done ? 'text-stone-400 line-through' : 'font-medium text-stone-900')
     }
 
     get done() {
@@ -47,7 +47,7 @@
   </button>
   <div class="min-w-0 flex-1">
     <p class={nameClass}>{props.task.name}</p>
-    <div class="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-stone-500">
+    <div class="mt-1 flex flex-wrap items-center gap-1.5 text-sm text-stone-500">
       {#if range}
         <span class="mr-1 tabular-nums">{range}</span>
       {/if}

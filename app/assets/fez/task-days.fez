@@ -128,7 +128,7 @@
     }
 
     eventClass(task) {
-      return 'absolute z-10 flex cursor-pointer flex-col justify-start overflow-hidden rounded px-1.5 py-0.5 text-left text-xs leading-tight ring-1 ring-white ' + TaskView.chipTone(task)
+      return 'absolute z-10 flex cursor-pointer flex-col justify-start overflow-hidden rounded px-1.5 py-0.5 text-left ring-1 ring-white ' + TaskView.chipTone(task)
     }
 
     range(task) {
@@ -282,7 +282,7 @@
     background: #eef2ff;
     color: #4338ca;
     padding: 2px 6px;
-    font-size: 12px;
+    font-size: 14px;
     font-weight: 600;
   }
 
@@ -304,12 +304,12 @@
   {#each state.board.columns as col}
     <section class={sectionClass(col)}>
       {#if collapsed(col)}
-        <button type="button" class={'days-strip flex h-10 w-full cursor-pointer items-center gap-2 bg-stone-50 px-3 text-xs font-semibold uppercase tracking-wide hover:bg-stone-100 d:h-full ' + col.tone} title={'Focus ' + col.title} onclick="fez.toggle('{col.key}')" ondragover="fez.dragOver(event, {col.offset})" ondragleave="fez.dragLeave(event)" ondrop="fez.drop(event, {col.offset}, false, '{col.key}')">
+        <button type="button" class={'days-strip flex h-10 w-full cursor-pointer items-center gap-2 bg-stone-50 px-3 text-sm font-semibold uppercase tracking-wide hover:bg-stone-100 d:h-full ' + col.tone} title={'Focus ' + col.title} onclick="fez.toggle('{col.key}')" ondragover="fez.dragOver(event, {col.offset})" ondragleave="fez.dragLeave(event)" ondrop="fez.drop(event, {col.offset}, false, '{col.key}')">
           {col.title}
           <span class="font-normal text-stone-400">{col.tasks.length}</span>
         </button>
       {:else}
-        <h2 class={'flex h-10 shrink-0 items-center gap-2 border-b border-stone-200 bg-stone-50 px-3 text-xs font-semibold uppercase tracking-wide ' + col.tone} ondragover="fez.dragOver(event, {col.offset})" ondragleave="fez.dragLeave(event)" ondrop="fez.drop(event, {col.offset}, false, '{col.key}')">
+        <h2 class={'flex h-10 shrink-0 items-center gap-2 border-b border-stone-200 bg-stone-50 px-3 text-sm font-semibold uppercase tracking-wide ' + col.tone} ondragover="fez.dragOver(event, {col.offset})" ondragleave="fez.dragLeave(event)" ondrop="fez.drop(event, {col.offset}, false, '{col.key}')">
           <button type="button" class="flex min-w-0 cursor-pointer items-center gap-2 uppercase hover:opacity-70" title={state.focus === col.key ? 'Show all columns' : 'Focus ' + col.title} onclick="fez.toggle('{col.key}')" ondragover="fez.dragOver(event, {col.offset})" ondragleave="fez.dragLeave(event)" ondrop="fez.drop(event, {col.offset}, false, '{col.key}')">
             {col.title}
             {#if col.date}
@@ -318,14 +318,14 @@
             <span class="font-normal text-stone-400">{col.tasks.length}</span>
           </button>
           {#if col.add != null}
-            <button type="button" class="btn-ghost ml-auto px-2 py-0.5 text-xs normal-case tracking-normal" title="New task on this day" onclick="fez.add({col.add})">+ Add</button>
+            <button type="button" class="btn-ghost ml-auto px-2 py-0.5 text-sm normal-case tracking-normal" title="New task on this day" onclick="fez.add({col.add})">+ Add</button>
           {/if}
         </h2>
         {#if col.events}
           <div class="flex" style:height={state.board.height + 'px'}>
-            <div class="relative w-12 shrink-0">
+            <div class="relative w-14 shrink-0">
               {#each state.board.hours as h}
-                <span class="absolute right-2 mt-1 text-xs tabular-nums text-stone-400" style:top={h.top + 'px'}>{h.label}</span>
+                <span class="absolute right-2 mt-1 text-sm tabular-nums text-stone-400" style:top={h.top + 'px'}>{h.label}</span>
               {/each}
             </div>
             <div class="relative min-w-0 flex-1 border-l border-stone-100" ondragover="fez.dragOver(event, {col.offset}, true)" ondragleave="fez.dragLeave(event)" ondrop="fez.drop(event, {col.offset}, true)">
@@ -334,9 +334,9 @@
               {/each}
               {#each col.events as ev (ev.task.ref)}
                 <button type="button" draggable="true" ondragstart="fez.dragStart(event, '{ev.task.ref}')" ondragend="fez.dragEnd()" class={eventClass(ev.task)} style:top={ev.top + 'px'} style:height={ev.height + 'px'} style:left={'calc(' + ev.left + '% + 2px)'} style:width={'calc(' + ev.width + '% - 4px)'} title={ev.task.name + ' ' + range(ev.task) + ' - Drag to reschedule'} onclick="fez.open('{ev.task.ref}')">
-                  <span class="block truncate font-medium">{ev.task.name}</span>
-                  {#if ev.height >= 40}
-                    <span class="block truncate tabular-nums opacity-70">{range(ev.task)}</span>
+                  <span class="block truncate text-base font-medium leading-tight">{ev.task.name}</span>
+                  {#if ev.height >= 42}
+                    <span class="block truncate text-sm leading-tight tabular-nums opacity-70">{range(ev.task)}</span>
                   {/if}
                 </button>
               {/each}
