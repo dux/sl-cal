@@ -57,7 +57,7 @@
       <input-tags suggested={props.tags_suggested.join(',')} value={props.task.tags.join(',')} :onchange="(tags) => saveTags(tags)"></input-tags>
     </ui-section>
   </div>
-  <div class="w-full shrink-0 d:w-80">
+  <div class="w-full shrink-0 d:w-96">
     <task-options :task="state.task" :space="props.space"></task-options>
   </div>
 </div>

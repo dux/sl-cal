@@ -1,0 +1,544 @@
+<info>
+  <p>Date and time picker: a month calendar next to an hour grid and a minute grid in a popup,
+  every value on screen, no scrolling. Every pick sets the value at once; Escape or a click outside closes it.
+  With <code>time="false"</code> it is a date picker: the calendar alone, closed by a day pick (<code>input-date</code> is that).</p>
+  <ul>
+    <li><code>name</code> - form field name, posts <code>YYYY-MM-DDTHH:MM</code> (what a datetime-local posts), <code>YYYY-MM-DD</code> without time, empty when cleared</li>
+    <li><code>value</code> - initial value in the same format; a date picker takes a datetime and keeps its date</li>
+    <li><code>time</code> - <code>"false"</code> drops the hour and minute grids</li>
+    <li><code>step</code> - minutes between minute choices (default 5); a time off the step snaps down to it</li>
+    <li><code>placeholder</code> - trigger text while empty</li>
+    <li><code>onchange</code> - called with the new value (same format, '' when cleared) on every change</li>
+  </ul>
+</info>
+
+<demo>
+  <input-datetime name="at" value="2026-11-10T09:30"></input-datetime>
+  <input-datetime name="day" value="2026-11-10" time="false"></input-datetime>
+</demo>
+
+<script>
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+  const pad = (n) => String(n).padStart(2, '0')
+
+  // 'YYYY-MM-DD' with an optional 'THH:MM', as parts, read by hand so no time zone shifts it
+  const parse = (str) => {
+    const m = String(str || '').match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/)
+    return m ? { y: +m[1], m: +m[2] - 1, d: +m[3], h: +(m[4] || 0), min: +(m[5] || 0) } : null
+  }
+
+  const format = (p, time) => `${p.y}-${pad(p.m + 1)}-${pad(p.d)}` + (time ? `T${pad(p.h)}:${pad(p.min)}` : '')
+
+  // minutes as the largest unit and the one below it, the second left out when zero: '6h 5m', '2y 5d', '3d'
+  const UNITS = [['y', 525600], ['d', 1440], ['h', 60], ['m', 1]]
+  const span = (minutes) => {
+    const i = UNITS.findIndex(([, size]) => minutes >= size)
+    const [unit, size] = UNITS[i]
+    const first = `${Math.floor(minutes / size)}${unit}`
+    const next = UNITS[i + 1]
+    const second = next ? Math.floor((minutes % size) / next[1]) : 0
+    return second ? `${first} ${second}${next[0]}` : first
+  }
+
+  const HOURS = Array.from({ length: 24 }, (_, i) => i)
+  const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+  // six Monday first weeks, so the popup keeps its height from month to month
+  const days = ({ y, m }, parts) => {
+    const lead = (new Date(y, m, 1).getDay() + 6) % 7
+    const today = new Date().toDateString()
+
+    return Array.from({ length: 42 }, (_, i) => {
+      const at = new Date(y, m, 1 - lead + i)
+      const cell = { y: at.getFullYear(), m: at.getMonth(), d: at.getDate() }
+      cell.out = cell.m !== m
+      cell.today = at.toDateString() === today
+      cell.on = cell.y === parts.y && cell.m === parts.m && cell.d === parts.d
+      return cell
+    })
+  }
+
+  const label = (p, time) => {
+    const day = `${WEEKDAYS[new Date(p.y, p.m, p.d).getDay()]}, ${p.d} ${MONTHS[p.m].slice(0, 3)} ${p.y}`
+    return time ? `${day}, ${pad(p.h)}:${pad(p.min)}` : day
+  }
+
+  // how far the value is from now: 'in 6h 5m', '2y 5d ago'; a date picker counts whole days
+  const relative = (p, time) => {
+    const now = new Date()
+    const diff = time
+      ? Math.round((new Date(p.y, p.m, p.d, p.h, p.min) - now) / 60000)
+      : Math.round((new Date(p.y, p.m, p.d) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000) * 1440
+    if (diff === 0) return time ? 'now' : 'today'
+    return diff > 0 ? `in ${span(diff)}` : `${span(-diff)} ago`
+  }
+
+  class {
+    PROPS = {
+      time: { type: Boolean, default: true },
+      step: { type: Number, default: 5 },
+    }
+
+    init(props) {
+      const parts = parse(props.value)
+      this.state.value = parts ? format(parts, props.time) : ''
+      this.state.open = false
+      this.state.place = null
+      this.state.parts = null
+      this.state.view = null
+    }
+
+    // once per render: the template and pickDay read these instead of
+    // recomputing them per use
+    beforeRender() {
+      const shown = parse(this.state.value)
+      this.state.label = shown ? label(shown, this.props.time) : ''
+      this.state.relative = shown ? relative(shown, this.props.time) : ''
+      this.state.days = this.state.open ? days(this.state.view, this.state.parts) : []
+      this.state.minutes = Array.from({ length: Math.ceil(60 / this.step()) }, (_, i) => i * this.step())
+    }
+
+    onMount() {
+      this.on('click', (e) => {
+        if (this.state.open && !this.root.contains(e.target)) this.close()
+      })
+      // captured and stopped, so an Escape that closes the popup does not also close the dialog
+      // or page it sits in
+      this.on('keydown', (e) => {
+        if (!this.state.open || e.key !== 'Escape') return
+        e.stopPropagation()
+        this.close()
+      }, { capture: true })
+      this.on('resize', () => this.place(), { throttle: 50 })
+      this.on('scroll', () => this.place(), { throttle: 50 })
+    }
+
+    toggle() {
+      this.state.open ? this.close() : this.show()
+    }
+
+    // an empty field starts on today, the next full hour; nothing is set
+    // until a pick
+    show() {
+      const now = new Date()
+      const parts = parse(this.state.value) ||
+        { y: now.getFullYear(), m: now.getMonth(), d: now.getDate(), h: Math.min(now.getHours() + 1, 23), min: 0 }
+
+      this.state.parts = { ...parts, min: this.snap(parts.min) }
+      this.state.view = { y: parts.y, m: parts.m }
+      this.state.place = null
+      this.state.open = true
+      this.tick().then(() => this.place())
+    }
+
+    // below the field unless only the space above holds the popup (or simply
+    // has more of it); right aligned when it would run off the right edge.
+    // Until measured the popup is laid out but invisible, so it never jumps
+    place() {
+      const pop = this.state.open && this.find('.dt-pop')
+      if (!pop) return
+
+      const gap = 6
+      const field = this.root.getBoundingClientRect()
+      const below = window.innerHeight - field.bottom - gap
+      const above = field.top - gap
+      const up = pop.offsetHeight > below && above > below
+      const right = field.left + pop.offsetWidth > window.innerWidth - 8 && field.right - pop.offsetWidth >= 8
+      const place = `${up ? 'above' : 'below'} ${right ? 'right' : 'left'}`
+
+      if (place !== this.state.place) this.state.place = place
+    }
+
+    step() {
+      return Math.max(1, Math.min(this.props.step || 5, 30))
+    }
+
+    snap(min) {
+      return Math.floor(min / this.step()) * this.step()
+    }
+
+    close() {
+      this.state.open = false
+    }
+
+    pick(change) {
+      this.state.parts = { ...this.state.parts, ...change }
+      this.set(format(this.state.parts, this.props.time))
+    }
+
+    clear() {
+      this.set('')
+      this.state.open = false
+    }
+
+    set(value) {
+      if (value === this.state.value) return
+      this.state.value = value
+      Fez.getFunction(this.props.onchange)(value)
+    }
+
+    // a value later than now becomes now - a node set to Active is dated
+    // now at the latest, the same rule the server applies on save
+    capAtNow() {
+      const at = parse(this.state.value)
+      if (!at || new Date(at.y, at.m, at.d, at.h, at.min) <= new Date()) return
+
+      const now = new Date()
+      this.set(format({ y: now.getFullYear(), m: now.getMonth(), d: now.getDate(), h: now.getHours(), min: now.getMinutes() }, this.props.time))
+    }
+
+    shift(delta) {
+      const at = new Date(this.state.view.y, this.state.view.m + delta, 1)
+      this.state.view = { y: at.getFullYear(), m: at.getMonth() }
+    }
+
+    monthTitle() {
+      return `${MONTHS[this.state.view.m]} ${this.state.view.y}`
+    }
+
+    pickDay(i) {
+      const cell = this.state.days[i]
+      this.pick({ y: cell.y, m: cell.m, d: cell.d })
+      if (!this.props.time) return this.close()
+      if (cell.out) this.state.view = { y: cell.y, m: cell.m }
+    }
+
+    hours() {
+      return HOURS
+    }
+
+    // columns that fit a list into six rows
+    cols(list) {
+      return Math.ceil(list.length / 6)
+    }
+
+    // a new hour starts on the hour; the minute is picked after it
+    pickHour(h) {
+      this.pick({ h, min: 0 })
+    }
+
+    pickMinute(min) {
+      this.pick({ min })
+    }
+
+    pad(n) {
+      return pad(n)
+    }
+  }
+</script>
+
+<style>
+  position: relative;
+  display: inline-block;
+
+  .dt-trigger {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 240px;
+    height: 40px;
+    padding: 0 12px 0 10px;
+    border: 1px solid #ccc;
+    border-radius: 5px;
+    background: #fff;
+    font-family: inherit;
+    font-size: 1rem;
+    color: #333;
+    cursor: pointer;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+
+    &:hover {
+      border-color: #aaa;
+    }
+
+    &.open, &:focus-visible {
+      outline: none;
+      border-color: #5872d2;
+      box-shadow: 0 0 0 3px rgba(88, 114, 210, 0.15);
+    }
+
+    .dt-rel {
+      color: #6b7280;
+      white-space: nowrap;
+    }
+
+    .dt-empty {
+      color: #aaa;
+    }
+  }
+
+  .dt-pop {
+    position: absolute;
+    left: 0;
+    top: calc(100% + 6px);
+    z-index: 60;
+    padding: 12px;
+    border: 1px solid #e5e7eb;
+    border-radius: 10px;
+    background: #fff;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+    user-select: none;
+
+    &.measuring {
+      visibility: hidden;
+    }
+
+    &.above {
+      top: auto;
+      bottom: calc(100% + 6px);
+    }
+
+    &.right {
+      left: auto;
+      right: 0;
+    }
+  }
+
+  .dt-body {
+    display: flex;
+    gap: 12px;
+  }
+
+  .dt-cal {
+    width: 252px;
+  }
+
+  .dt-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 32px;
+    margin-bottom: 6px;
+
+    b {
+      font-size: 15px;
+      font-weight: 600;
+      color: #111827;
+    }
+  }
+
+  .dt-nav {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #4b5563;
+    cursor: pointer;
+
+    &:hover {
+      background: #f3f4f6;
+    }
+  }
+
+  .dt-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 36px);
+    grid-auto-rows: 34px;
+  }
+
+  .dt-dow {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    font-weight: 500;
+    color: #9ca3af;
+  }
+
+  .dt-day {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 1px;
+    border-radius: 6px;
+    font-size: 14px;
+    color: #374151;
+    cursor: pointer;
+
+    &:hover {
+      background: #f3f4f6;
+    }
+
+    &.out {
+      color: #c4c8cf;
+    }
+
+    &.today {
+      box-shadow: inset 0 0 0 1px #5872d2;
+      color: #5872d2;
+      font-weight: 600;
+    }
+
+    &.on, &.on:hover {
+      background: #5872d2;
+      box-shadow: none;
+      color: #fff;
+      font-weight: 600;
+    }
+  }
+
+  .dt-time {
+    display: flex;
+    flex-direction: column;
+    padding-left: 12px;
+    border-left: 1px solid #f3f4f6;
+  }
+
+  .dt-time-head {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 32px;
+    margin-bottom: 6px;
+    font-size: 15px;
+    font-weight: 600;
+    color: #111827;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .dt-cols {
+    display: flex;
+    gap: 12px;
+
+    .dt-dow {
+      height: 34px;
+    }
+  }
+
+  /* six rows, like the calendar weeks, read left to right: 00 01 02 03, 04 05 06 07, ... */
+  .dt-tgrid {
+    display: grid;
+    grid-template-columns: repeat(var(--cols), 40px);
+    grid-auto-rows: 34px;
+  }
+
+  .dt-cell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 1px;
+    border-radius: 6px;
+    font-size: 14px;
+    color: #374151;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+
+    &:hover {
+      background: #f3f4f6;
+    }
+
+    &.on, &.on:hover {
+      background: #5872d2;
+      color: #fff;
+      font-weight: 600;
+    }
+  }
+
+  .dt-foot {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid #f3f4f6;
+  }
+
+  .dt-btn {
+    height: 32px;
+    padding: 0 14px;
+    border: 1px solid #d1d5db;
+    border-radius: 6px;
+    background: #fff;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    color: #374151;
+    cursor: pointer;
+
+    &:hover {
+      background: #f9fafb;
+    }
+
+    &.dt-clear {
+      margin-right: auto;
+      padding: 0 6px;
+      border-color: transparent;
+      color: #6b7280;
+
+      &:hover {
+        background: transparent;
+        color: #111827;
+      }
+    }
+  }
+</style>
+
+{#if props.name}
+  <input type="hidden" name={props.name} value={state.value} />
+{/if}
+
+<button type="button" class="dt-trigger {state.open ? 'open' : ''}" onclick="fez.toggle()">
+  <ui-icon name="calendar-blank" size="18" color="#6b7280" />
+  {#if state.label}
+    <span>{state.label}</span>
+    <span class="dt-rel">- {state.relative}</span>
+  {:else}
+    <span class="dt-empty">{props.placeholder || (props.time ? 'Pick a date and time' : 'Pick a date')}</span>
+  {/if}
+</button>
+
+{#if state.open}
+  <div class="dt-pop {state.place || 'measuring'}">
+    <div class="dt-body">
+      <div class="dt-cal">
+        <div class="dt-head">
+          <button type="button" class="dt-nav" onclick="fez.shift(-1)" aria-label="Previous month">
+            <ui-icon name="caret-left" size="16" />
+          </button>
+          <b>{fez.monthTitle()}</b>
+          <button type="button" class="dt-nav" onclick="fez.shift(1)" aria-label="Next month">
+            <ui-icon name="caret-right" size="16" />
+          </button>
+        </div>
+        <div class="dt-grid">
+          {#each ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] as dow}
+            <span class="dt-dow">{dow}</span>
+          {/each}
+          {#for cell, i in state.days}
+            <span class="dt-day" class:out={cell.out} class:today={cell.today} class:on={cell.on} onclick="fez.pickDay({i})">{cell.d}</span>
+          {/for}
+        </div>
+      </div>
+      {#if props.time}
+        <div class="dt-time">
+          <div class="dt-time-head">{fez.pad(state.parts.h)}:{fez.pad(state.parts.min)}</div>
+          <div class="dt-cols">
+            <div>
+              <div class="dt-dow">Hour</div>
+              <div class="dt-tgrid" style="--cols: {fez.cols(fez.hours())}">
+                {#each fez.hours() as h}
+                  <span class="dt-cell" class:on={h === state.parts.h} onclick="fez.pickHour({h})">{fez.pad(h)}</span>
+                {/each}
+              </div>
+            </div>
+            <div>
+              <div class="dt-dow">Minute</div>
+              <div class="dt-tgrid" style="--cols: {fez.cols(state.minutes)}">
+                {#each state.minutes as min}
+                  <span class="dt-cell" class:on={min === state.parts.min} onclick="fez.pickMinute({min})">{fez.pad(min)}</span>
+                {/each}
+              </div>
+            </div>
+          </div>
+        </div>
+      {/if}
+    </div>
+    <div class="dt-foot">
+      <button type="button" class="dt-btn dt-clear" onclick="fez.clear()">Clear</button>
+    </div>
+  </div>
+{/if}

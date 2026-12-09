@@ -1,0 +1,19 @@
+<info>
+  <p>Date picker: <code>input-datetime</code> with <code>time="false"</code>, the calendar alone.</p>
+  <ul>
+    <li><code>name</code> - form field name, posts <code>YYYY-MM-DD</code>, empty when cleared</li>
+    <li><code>value</code> - initial value, <code>YYYY-MM-DD</code></li>
+    <li><code>placeholder</code> - trigger text while empty</li>
+    <li><code>onchange</code> - called with the new value, <code>YYYY-MM-DD</code> ('' when cleared)</li>
+  </ul>
+</info>
+
+<demo>
+  <input-date name="day" value="2026-11-10"></input-date>
+</demo>
+
+<style>
+  display: inline-block;
+</style>
+
+<input-datetime time="false" name={props.name} value={props.value} placeholder={props.placeholder} :onchange="props.onchange" />

@@ -46,8 +46,8 @@
   </div>
   <div class="mb-6 grid gap-4">
     <div>
-      <label class="field-label" for="new-task-start">Start</label>
-      <input id="new-task-start" class="field" type="datetime-local" name="start_at" value={state.start} onchange="fez.state.start = this.value" />
+      <span class="field-label">Start</span>
+      <input-datetime name="start_at" placeholder="No start" value={state.start} :onchange="(value) => state.start = value"></input-datetime>
     </div>
     <div>
       <span class="field-label">Duration</span>
@@ -58,7 +58,7 @@
         {/each}
       </div>
       {#if !state.start}
-        <p class="mt-2 text-xs text-stone-500">Prvo odaberi početak zadatka.</p>
+        <p class="mt-2 text-sm text-stone-500">Prvo odaberi početak zadatka.</p>
       {/if}
     </div>
   </div>

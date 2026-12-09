@@ -17,23 +17,14 @@
       this.initial = TaskView.toInput(date.getTime() / 1000)
     }
 
-    get min() {
-      return this.props.column === 'future' ? TaskView.toInput(TaskView.day(2)) : ''
-    }
-
-    get max() {
-      return this.props.column === 'past' ? TaskView.toInput(TaskView.day(-1) - 60) : ''
-    }
-
-    onMount() {
-      this.state.dateInput.focus()
-    }
-
     async onSubmit(data) {
       if (this.state.busy) return
       const time = new Date(data.date).getTime() / 1000
-      if (!Number.isFinite(time)) return
-      if (this.props.column === 'past' ? time >= TaskView.day(-1) : time < TaskView.day(2)) return
+      const outside = this.props.column === 'past' ? time >= TaskView.day(-1) : time < TaskView.day(2)
+      if (!Number.isFinite(time) || outside) {
+        Toast.error(this.props.column === 'past' ? 'Choose a date before yesterday.' : 'Choose a date after tomorrow.')
+        return
+      }
       this.state.busy = true
       try {
         if (await TaskView.update(this.props.task.ref, TaskView.rescheduleParams(this.props.task, time))) {
@@ -51,9 +42,9 @@
   <h2 class="mb-2 text-lg font-semibold text-stone-900">Move task to {props.column === 'past' ? 'Past' : 'Future'}</h2>
   <p class="mb-4 break-words text-sm text-stone-600">{props.task.name}</p>
   <div class="mb-4">
-    <label class="field-label" for="move-task-date">{props.task.start_at == null ? 'Due date and time' : 'Start date and time'}</label>
-    <input id="move-task-date" class="field" type="datetime-local" name="date" fez:this="dateInput" value={initial} min={min} max={max} required />
-    <p class="mt-2 text-xs text-stone-500">Choose {props.column === 'past' ? 'a date before yesterday' : 'a date after tomorrow'}. Task duration stays the same.</p>
+    <span class="field-label">{props.task.start_at == null ? 'Due date and time' : 'Start date and time'}</span>
+    <input-datetime name="date" value={initial}></input-datetime>
+    <p class="mt-2 text-sm text-stone-500">Choose {props.column === 'past' ? 'a date before yesterday' : 'a date after tomorrow'}. Task duration stays the same.</p>
   </div>
   <div class="flex justify-end gap-2">
     <button type="button" class="btn" disabled={state.busy} onclick="Dialog.close()">Cancel</button>

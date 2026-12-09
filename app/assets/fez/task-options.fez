@@ -59,9 +59,13 @@
       return this.duration != null && !TaskView.durations.some(([minutes]) => minutes === this.duration)
     }
 
+    // every pick (day, hour, minute) changes the start: save once the picking pauses
     setStart(value) {
-      const start = value ? new Date(value).getTime() / 1000 : null
-      this.save(TaskView.durationParams(start, this.duration ?? TaskView.defaultDuration), 'start')
+      clearTimeout(this.startTimer)
+      this.startTimer = setTimeout(() => {
+        const start = value ? new Date(value).getTime() / 1000 : null
+        this.save(TaskView.durationParams(start, this.duration ?? TaskView.defaultDuration), 'start')
+      }, 800)
     }
 
     setDuration(value) {
@@ -91,7 +95,7 @@
     </div>
     {#if state.picking}
       <div class="absolute left-0 top-full z-20 mt-2 w-56 rounded-lg border border-stone-200 bg-white p-3 shadow-lg">
-        <h5 class="mb-1 text-xs font-semibold uppercase tracking-wide text-stone-500">Change task status to</h5>
+        <h5 class="mb-1 text-sm font-semibold uppercase tracking-wide text-stone-500">Change task status to</h5>
         {#each TaskView.statuses as st}
           <div class="mt-2">
             <button type="button" class={badge(st[0])} onclick="fez.setStatus('{st[0]}')">{st[1]}</button>
@@ -121,7 +125,7 @@
 </ui-section>
 
 <ui-section title="Start" icon="calendar-plus">
-  <input class="field" type="datetime-local" aria-label="Start" value={TaskView.toInput(props.task.start_at)} onchange="fez.setStart(this.value)" />
+  <input-datetime placeholder="No start" value={TaskView.toInput(props.task.start_at)} :onchange="(value) => setStart(value)"></input-datetime>
 </ui-section>
 
 <ui-section title="Duration" icon="calendar-check">
@@ -131,10 +135,10 @@
     {/each}
   </div>
   {#if customDuration}
-    <p class="mt-2 text-xs text-stone-500">Trenutno: {duration} min</p>
+    <p class="mt-2 text-sm text-stone-500">Trenutno: {duration} min</p>
   {/if}
   {#if props.task.start_at == null}
-    <p class="mt-2 text-xs text-stone-500">Prvo odaberi početak zadatka.</p>
+    <p class="mt-2 text-sm text-stone-500">Prvo odaberi početak zadatka.</p>
   {/if}
 </ui-section>
 
