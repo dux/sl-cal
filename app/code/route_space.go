@@ -44,10 +44,10 @@ func spaceCalendarPage(c *lux.Ctx) error {
 	if err != nil {
 		return err
 	}
-	month, err := time.Parse("2006-01", c.R.URL.Query().Get("m"))
+	month, err := time.ParseInLocation("2006-01", c.R.URL.Query().Get("m"), time.Local)
 	if err != nil {
-		now := time.Now().UTC()
-		month = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+		today := localDay(time.Now())
+		month = today.AddDate(0, 0, 1-today.Day())
 	}
 	// the grid shows 6 weeks from the Monday on or before the 1st; a day more on each side covers
 	// the viewer's time zone
@@ -75,14 +75,21 @@ func spaceDaysPage(c *lux.Ctx) error {
 	if err != nil {
 		return err
 	}
-	// a day more on each side covers the viewer's time zone; the browser picks the columns
-	today := time.Now().UTC().Truncate(24 * time.Hour)
+	// a day more on each side covers viewers in other time zones; the browser picks the columns
+	today := localDay(time.Now())
 	user := filterUser(c, space)
 	tasks, err := spaceTasks(c, space, user, today.AddDate(0, 0, -daysPast-1), today.AddDate(0, 0, daysAhead+2))
 	if err != nil {
 		return err
 	}
 	return renderSpace(c, space, "days", user, tasks, nil)
+}
+
+// localDay is the midnight starting t's day in the server's time zone, the zone of its users (the
+// client's machine runs in Croatia).
+func localDay(t time.Time) time.Time {
+	y, m, d := t.In(time.Local).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.Local)
 }
 
 // renderSpace answers a space page: the header with tab active and the filter user (a ref, "" for

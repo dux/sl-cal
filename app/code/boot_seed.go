@@ -103,7 +103,7 @@ func seedSpace(c *lux.Ctx, owner *User, users []*User) error {
 	if have >= seedTaskCount {
 		return nil
 	}
-	for _, t := range seedTasks(time.Now().UTC().Truncate(24*time.Hour), users)[have:] {
+	for _, t := range seedTasks(localDay(time.Now()), users)[have:] {
 		t.SpaceRef = space.Ref
 		if err := c.Create(t); err != nil {
 			return err
@@ -135,7 +135,7 @@ func seedTasks(today time.Time, users []*User) []*Task {
 				}
 			}
 			if s.dated {
-				// 08:00 to 17:00 UTC, so a European time zone sees the same day
+				// 08:00 to 17:00 server time
 				at := today.AddDate(0, 0, s.from+r.IntN(s.to-s.from+1)).Add(time.Duration(8+r.IntN(10)) * time.Hour)
 				switch r.IntN(3) {
 				case 0:

@@ -1,6 +1,7 @@
 package code
 
 import (
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -37,7 +38,7 @@ func checkSeedSpace(t *testing.T, ta *testApp, ownerEmail string) {
 		t.Fatalf("%d tasks after two seeds, want %d", len(tasks), seedTaskCount)
 	}
 
-	today := time.Now().UTC().Truncate(24 * time.Hour)
+	today := localDay(time.Now())
 	days := map[string]int{}
 	assigned := map[string]bool{}
 	for _, task := range tasks {
@@ -52,7 +53,7 @@ func checkSeedSpace(t *testing.T, ta *testApp, ownerEmail string) {
 			days["none"]++
 			continue
 		}
-		switch offset := int(when.Truncate(24*time.Hour).Sub(today).Hours()) / 24; {
+		switch offset := int(math.Round(localDay(*when).Sub(today).Hours() / 24)); {
 		case offset < -1:
 			days["past"]++
 		case offset > 1:
