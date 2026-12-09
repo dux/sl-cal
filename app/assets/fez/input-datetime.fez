@@ -440,6 +440,12 @@
     .dt-dow {
       height: 34px;
     }
+
+    /* a light line between the hour and the minute grid */
+    .dt-min {
+      padding-left: 12px;
+      border-left: 1px solid #e5e7eb;
+    }
   }
 
   /* six rows, like the calendar weeks, read left to right: 00 01 02 03, 04 05 06 07, ... */
@@ -608,7 +614,7 @@
                 {/each}
               </div>
             </div>
-            <div style="--cols: {fez.cols(state.minutes)}">
+            <div class="dt-min" style="--cols: {fez.cols(state.minutes)}">
               <div class="dt-dow">Minute</div>
               <div class="dt-tgrid">
                 {#each state.minutes as min}
